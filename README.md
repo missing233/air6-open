@@ -1,0 +1,76 @@
+# SoftBank Air6 — AirOS 真正全量开源版 v1.0.0（SP 线刷 & 一键刷机 · 全端口开放）
+
+- **作者 ID**：**`macyoe`**
+- **官方交流 QQ 群**：**`1137666723`**（刷机交流、问题反馈、固件更新欢迎加群）
+- **双版本分支导航**：
+  - 🌟 **`master` 默认分支（当前页）**：**AirOS 现代化一体式控制台全量开源版**（保留原生 LuCI 共存）
+  - 🔹 **[`op-original` 分支](https://gitee.com/macyuo/air6-open/tree/op-original)**：**100% 原版 OpenWrt `23.05.5` (`20261109`) 原生 `Aurora` 主题 + `:50051` 原版 Modem 后台满血解锁版**（拉取命令：`git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op`）
+
+> **开源声明**：本仓库已彻底移除一切加密锁与字节码混淆，实现 **100% 真正开源**！
+> - **完整源码直接公开**：前后端、射频脚本与底层双基带全频段 C 引擎源码完整存放于仓库 [`src/`](./src/) 目录（[`src/webui/`](./src/webui/) Next.js 控制台源码 + [`src/backend/`](./src/backend/) 明文 Lua 后端与 5G NR 射频脚本 + [`src/fullband_runner/`](./src/fullband_runner/) 原生双基带全频段 `CA-232` C 源码）。
+> - **SSH 与全调试端口默认开放**：默认开启 **SSH (`:22`)、Web 网页终端 (`:7681`)、局域网测速 Homebox (`:3300`)、Telnet (`:23`)、USB `ADB` + `RNDIS`**，并同时保留 **AirOS 现代化控制台 (`http://192.168.1.100/`)** 与 **原生 OpenWrt LuCI 后台 (`http://192.168.1.100/cgi-bin/luci/`)**（`root` 默认免密）。
+> - **硬件全频段与多载波满血零阉割**：完整解锁硬件可支持的 **5G NR 全 `8` 频段（`n1 / n3 / n8 / n28 / n41 [2496–2690 MHz + PA100] / n77 / n78 / n79`）** 与 **4G LTE 全 `6` 频段（`B1 / B3 / B8 / B28 / B41 / B42`）**，搭载 **`CA-232 + MML1`** 双基带（`V86.P56` + `V109.P23`）引擎支持 **5G SA `2CC~4CC` 双向多载波聚合**（含 `n41C`、`n78C`、`n28+n41`、`n1+n78`、`n3+n78`、`n28+n78`、`n8+n41`、`n8+n78`、`n41+n79` 等），以及国内四网及全球卡即插即用、Wi-Fi 7 MLO、VoNR/VoLTE 语音通话、长短信收发与 Mihomo 分流管理。
+> - **永久免费共享**：严禁任何二道贩子盗用、改名或收费倒卖！若您在闲鱼/淘宝付费购买，请立即申请退款并举报卖家！
+
+📖 **完整图文级 `USB-A` SP Flash Tool 顶 `RESET` 线刷教程请查看：[FLASH_GUIDE.md](./FLASH_GUIDE.md)**
+
+---
+
+## 一、方式一（最推荐）：SP Flash Tool V6 官方工具 `USB-A` 一步线刷
+
+不论是**纯日版软银原厂未改机**还是**变砖救砖**（`Sercomm A901` / `DASAN A775` 通刷），只需准备一根 **USB-A 双公头数据线（公对公刷机线）**，即可使用联发科官方 **SP Flash Tool V6** 一步刷入双槽位完整系统（硬件级保护原机唯一 `IMEI / 5G 射频校准 / MAC` 不被覆盖）：
+
+1. **一行命令解压生成标准 SP 线刷目录 `air6-open/SP_Flash_Package/`**：
+   - **Windows PowerShell**：
+     ```powershell
+     git clone --depth=1 https://gitee.com/macyuo/air6-open.git; if ($?) { python air6-open/unpack_sp_flash.py }
+     ```
+   - **Windows CMD**：
+     ```bat
+     git clone --depth=1 https://gitee.com/macyuo/air6-open.git && python air6-open/unpack_sp_flash.py
+     ```
+2. **加载并一步刷入**：
+   - 打开 **SP Flash Tool V6 (`flash_tool.exe`)** -> 在第一行 `Download-XML` 选择 `SP_Flash_Package/download_agent/flash.xml`；
+   - 确认模式为默认的 **`Download Only`**（**严禁选 `Format All`！**）-> 点击左上角 **`Download`**；
+   - **同时拔掉 Air6 的 12V 电源线与 USB-A 线静置 5 秒断残电 -> 将 USB-A 双公头数据线插在机身背面 `USB-A` 接口与电脑之间 -> 用卡针顶住底部 `RESET` 小孔不松手并插上 12V 电源，3 秒后松开**，进度条走完弹出绿色对勾 `√` 即一步完成！
+
+---
+
+## 二、方式二：已开启 SSH 的机器 —— 插网线一行命令直刷
+
+若机器当前已开启 SSH（`22` 或 `2222` 端口），插背面 LAN 网线直接执行（自动备份原机校准至电脑 `device_backups/`）：
+
+- **Windows PowerShell**：
+  ```powershell
+  git clone --depth=1 https://gitee.com/macyuo/air6-open.git; if ($?) { python air6-open/flash.py -y }
+  ```
+- **macOS / Linux**：
+  ```bash
+  git clone --depth=1 https://gitee.com/macyuo/air6-open.git && python3 air6-open/flash.py -y
+  ```
+
+---
+
+## 三、刷后默认后台与全开放端口一览
+
+| 服务 / 入口 | 默认地址 / 端口 | 默认账号密码 |
+| :--- | :--- | :--- |
+| **AirOS 主管理控制台** | `http://192.168.1.100/`（兼容 `http://192.168.3.1/`） | 默认免密直进（可自行设密） |
+| **OpenWrt 原生 LuCI 后台** | `http://192.168.1.100/cgi-bin/luci/` | 用户名 `root`，**密码留空** |
+| **SSH 远程终端** | `ssh root@192.168.1.100`（端口 `22`） | 用户名 `root`，**免密直连** |
+| **Web 网页终端 (`ttyd`)** | `http://192.168.1.100:7681` | 自动以 `root` 登录 |
+| **局域网测速 (`Homebox`)** | `http://192.168.1.100:3300` | 免密直接使用 |
+| **分流面板 (`Zashboard`)** | `http://192.168.1.100:9090/ui/zashboard` | 开启分流引擎后可用 |
+| **USB 调试接口** | 背面 `USB-A` 口（`ADB` + `RNDIS`） | `adb shell` 免密 root |
+| **默认 Wi-Fi 7** | `AP_MTK_MLO` / `AP_MTK_2.4G` | 初始密码：**`12345678`** |
+
+---
+
+## 四、仓库目录结构说明
+
+- [`src/webui/`](./src/webui/)：AirOS 前端控制台完整源码（Next.js + React + TypeScript + Tailwind CSS）
+- [`src/backend/`](./src/backend/)：路由器端明文 Lua CGI 后端（`air6-api.lua`）、VoNR 实时音频流守护进程与 5G NR 全频段启动/巡检脚本（`start.sh`、`air6-netwatch.sh`）
+- [`src/fullband_runner/`](./src/fullband_runner/)：双基带（`V86.P56` + `V109.P23`）原生全频段（5G `8` 频段 + 4G `6` 频段）与 `CA-232 + MML1` 多载波聚合 C 引擎源码
+- [`flash.py`](./flash.py) / [`scripts/`](./scripts/)：跨平台一键自动备份与双槽位原子刷机程序
+- [`unpack_sp_flash.py`](./unpack_sp_flash.py) / [`tools/spft/`](./tools/spft/)：官方 SP Flash Tool V6 标准线刷包生成工具与 `MT6990_AirOS_scatter.xml` 分区表
+- [`images/`](./images/) & [`overlay/`](./overlay/) & [`nvdata_patch/`](./nvdata_patch/)：原厂 RSA 签名双槽位基带（`V109.P23` + `V86.P56`）、无加密全开放系统镜像与射频校准继承表

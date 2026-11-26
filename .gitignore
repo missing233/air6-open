@@ -1,0 +1,7 @@
+device_backups/
+SP_Flash_Package/
+__pycache__/
+*.pyc
+.DS_Store
+node_modules/
+.next/
