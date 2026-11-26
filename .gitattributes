@@ -1,0 +1,6 @@
+# Prevent Windows Git core.autocrlf=true from corrupting Linux shell scripts & SHA-256 checksums
+* -text
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+checksums.sha256 text eol=lf

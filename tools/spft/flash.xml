@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<flash-mode>
+    <version>1.0</version>
+    <project>evb6990_cpe_mt7990_emmc</project>
+    <dagent>DA_BR.bin</dagent>
+    <scatter>../MT6990_AirOS_scatter.xml</scatter>
+    <contact>macyoe (QQ群: 1137666723)</contact>
+    <build_time>2026-11-26 22:00:00</build_time>
+    <build_version>Air6_Original_OP_23.05.5_2CC_4CC_macyoe</build_version>
+</flash-mode>
