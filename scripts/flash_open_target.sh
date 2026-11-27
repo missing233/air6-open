@@ -22,7 +22,7 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 PKG_DIR="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 
 echo "============================================================"
-echo " SoftBank Air6 — 原版 OpenWrt 23.05.5 (20261109) 满血解锁版 (2CC~4CC CA)"
+echo " SoftBank Air6 — AirOS 真正全量开源版 v1.0.0 (2CC~4CC CA)"
 echo " 作者 ID: macyoe  |  官方交流 QQ 群: 1137666723"
 echo " 无任何加密锁 · SSH(:22)/Web终端(:7681)/LuCI/ADB 全端口开放"
 echo "============================================================"
@@ -61,7 +61,7 @@ echo "-> 正在校验刷机包全部文件 SHA-256 完整性 ..."
 echo "[OK] 刷机包全量 SHA-256 校验 100% 通过！"
 
 if [ "$ASSUME_YES" != "1" ]; then
-    printf "\n即将刷入 原版 OpenWrt 23.05.5 满血版 (作者 ID: macyoe，保留本机 IMEI/校准/MAC)。输入 YES 继续: "
+    printf "\n即将刷入 AirOS 开源版本 (作者 ID: macyoe，保留本机 IMEI/校准/MAC)。输入 YES 继续: "
     read -r ans
     [ "$ans" = "YES" ] || { echo "已取消。"; exit 0; }
 fi
@@ -157,8 +157,21 @@ install_data_files() {
 
 ensure_open_ssh_overlay() {
     ov_dir="$1"
-    mkdir -p "$ov_dir/etc/config" "$ov_dir/etc/init.d" "$ov_dir/etc/rc.d" "$ov_dir/etc/modules.d" "$ov_dir/usr/lib/air6-nr"
+    mkdir -p "$ov_dir/etc/config" "$ov_dir/etc/rc.d" "$ov_dir/etc/modules.d" \
+             "$ov_dir/www/wind" "$ov_dir/www/luci-static/resources/view/wind" \
+             "$ov_dir/usr/lib/air6-nr"
     rm -f "$ov_dir/etc/air6-nr.disabled"
+    if [ -f "$PKG_DIR/tools/n41_native_runner.gz" ]; then
+        stream_gz "$PKG_DIR/tools/n41_native_runner.gz" > "$ov_dir/usr/lib/air6-nr/n41_native_runner"
+        chmod 755 "$ov_dir/usr/lib/air6-nr/n41_native_runner"
+    fi
+    if [ -f "$PKG_DIR/src/backend/start.sh" ]; then
+        cp -f "$PKG_DIR/src/backend/start.sh" "$ov_dir/usr/lib/air6-nr/start.sh"
+    fi
+    if [ -f "$PKG_DIR/src/backend/air6-netwatch.sh" ]; then
+        mkdir -p "$ov_dir/usr/sbin"
+        cp -f "$PKG_DIR/src/backend/air6-netwatch.sh" "$ov_dir/usr/sbin/air6-netwatch"
+    fi
     if [ -f "$ov_dir/usr/lib/air6-nr/start.sh" ]; then
         sed -i '/air6-ota-core/d' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
         sed -i 's/\[ ! -e "\$state\/disabled" \]/rm -f "\$state\/disabled" \/etc\/air6-nr.disabled 2>\/dev\/null; [ ! -e "\/var\/run\/.never_disable_nr" ]/' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
@@ -170,308 +183,15 @@ ensure_open_ssh_overlay() {
         chmod 755 "$ov_dir/usr/sbin/air6-netwatch"
     fi
     [ -f "$ov_dir/etc/modules.d/70-hw_nat" ] || echo hw_nat > "$ov_dir/etc/modules.d/70-hw_nat"
-    cat > "$ov_dir/etc/config/dropbear" <<'EOF_DBCFG'
+    cat > "$ov_dir/etc/config/dropbear" <<'EOF'
 config dropbear
 	option enable '1'
 	option PasswordAuth 'on'
 	option RootPasswordAuth 'on'
 	option Port '22'
-EOF_DBCFG
+EOF
     chmod 600 "$ov_dir/etc/config/dropbear"
-    cat > "$ov_dir/etc/init.d/dropbear" <<'EOF_DBINIT'
-#!/bin/sh /etc/rc.common
-# Copyright (C) 2006-2010 OpenWrt.org
-# Copyright (C) 2006 Carlos Sobrinho
-
-START=19
-STOP=50
-
-USE_PROCD=1
-PROG=/usr/sbin/dropbear
-NAME=dropbear
-PIDCOUNT=0
-
-extra_command "killclients" "Kill ${NAME} processes except servers and yourself"
-
-_dropbearkey()
-{
-	/usr/bin/dropbearkey "$@" 0<&- 1>&- 2>&-
-}
-
-# $1 - host key file name
-hk_verify()
-{
-	[ -f "$1" ] || return 1
-	[ -s "$1" ] || return 2
-	_dropbearkey -y -f "$1" || return 3
-	return 0
-}
-
-# $1 - hk_verify() return code
-hk_errmsg()
-{
-	case "$1" in
-	0) ;;
-	1) echo "file does not exist" ;;
-	2) echo "file has zero length" ;;
-	3) echo "file is not valid host key or not supported" ;;
-	*) echo "unknown error" ;;
-	esac
-}
-
-# $1 - config option
-# $2 - host key file name
-hk_config()
-{
-	local x m
-	hk_verify "$2"; x=$?
-	case "$x" in
-	0)	procd_append_param command -r "$2"
-		;;
-	*)	m=$(hk_errmsg "$x")
-		logger -t "${NAME}" -p daemon.warn \
-		  "option '$1', value '$2': $m, skipping"
-		;;
-	esac
-}
-
-# $1 - host key file name
-hk_config__keyfile()
-{
-	hk_config 'keyfile' "$1"
-}
-
-hk_generate_as_needed()
-{
-	local kdir kgen ktype tdir kcount tfile
-	kdir='/etc/dropbear'
-
-	kgen=''
-	for ktype in ed25519 ecdsa rsa; do
-		hk_verify "${kdir}/dropbear_${ktype}_host_key" && continue
-
-		kgen="${kgen} ${ktype}"
-	done
-
-	[ -z "${kgen}" ] && return
-
-	tdir=$(mktemp -d); chmod 0700 "${tdir}"
-
-	kcount=0
-	for ktype in ${kgen}; do
-		tfile="${tdir}/dropbear_${ktype}_host_key"
-
-		if ! _dropbearkey -t ${ktype} -f "${tfile}"; then
-			# unsupported key type
-			rm -f "${tfile}"
-			continue
-		fi
-
-		kcount=$((kcount+1))
-	done
-
-	if [ ${kcount} -ne 0 ]; then
-		mkdir -p "${kdir}"; chmod 0700 "${kdir}"; chown root "${kdir}"
-		mv -f "${tdir}/"* "${kdir}/"
-	fi
-
-	rm -rf "${tdir}"
-}
-
-append_ports()
-{
-	local ipaddrs="$1"
-	local port="$2"
-
-	[ -z "$ipaddrs" ] && {
-		procd_append_param command -p "$port"
-		return
-	}
-
-	for addr in $ipaddrs; do
-		procd_append_param command -p "$addr:$port"
-	done
-}
-
-validate_section_dropbear()
-{
-	uci_load_validate dropbear dropbear "$1" "$2" \
-		'PasswordAuth:bool:1' \
-		'enable:bool:1' \
-		'Interface:string' \
-		'GatewayPorts:bool:0' \
-		'ForceCommand:string' \
-		'RootPasswordAuth:bool:1' \
-		'RootLogin:bool:1' \
-		'rsakeyfile:file' \
-		'keyfile:list(file)' \
-		'BannerFile:file' \
-		'Port:port:22' \
-		'SSHKeepAlive:uinteger:300' \
-		'IdleTimeout:uinteger:0' \
-		'MaxAuthTries:uinteger:3' \
-		'RecvWindowSize:uinteger:0' \
-		'mdns:bool:1'
-}
-
-dropbear_instance()
-{
-	local ipaddrs
-
-	[ "$2" = 0 ] || {
-		echo "validation failed"
-		return 1
-	}
-
-	[ -n "${Interface}" ] && {
-		[ -n "${BOOT}" ] && return 0
-
-		network_get_ipaddrs_all ipaddrs "${Interface}" || {
-			echo "interface ${Interface} has no physdev or physdev has no suitable ip"
-			return 1
-		}
-	}
-
-	[ "${enable}" = "0" ] && return 1
-	PIDCOUNT="$(( ${PIDCOUNT} + 1))"
-	local pid_file="/var/run/${NAME}.${PIDCOUNT}.pid"
-
-	# Increase default receive window size to increase
-	# throughput on high latency links
-	if [ "${RecvWindowSize}" -eq "0" ]; then
-		RecvWindowSize="262144"
-	fi
-
-	procd_open_instance
-	#quectel default stop dropbear service
-	procd_set_param command "$PROG" -F -P "$pid_file"
-	[ "${PasswordAuth}" -eq 0 ] && procd_append_param command -s
-	[ "${GatewayPorts}" -eq 1 ] && procd_append_param command -a
-	[ -n "${ForceCommand}" ] && procd_append_param command -c "${ForceCommand}"
-	[ "${RootPasswordAuth}" -eq 0 ] && procd_append_param command -g
-	[ "${RootLogin}" -eq 0 ] && procd_append_param command -w
-	if [ -n "${rsakeyfile}" ]; then
-		logger -t ${NAME} -p daemon.warn \
-			"option 'rsakeyfile' is considered to be deprecated and" \
-			"will be removed in future releases, use 'keyfile' instead"
-		hk_config 'rsakeyfile' "${rsakeyfile}"
-	fi
-	config_list_foreach "$1" "keyfile" hk_config__keyfile
-	[ -n "${BannerFile}" ] && procd_append_param command -b "${BannerFile}"
-	append_ports "${ipaddrs}" "${Port}"
-	[ "${IdleTimeout}" -ne 0 ] && procd_append_param command -I "${IdleTimeout}"
-	[ "${SSHKeepAlive}" -ne 0 ] && procd_append_param command -K "${SSHKeepAlive}"
-	[ "${MaxAuthTries}" -ne 0 ] && procd_append_param command -T "${MaxAuthTries}"
-	[ "${RecvWindowSize}" -gt 0 -a "${RecvWindowSize}" -le 1048576 ] && \
-		procd_append_param command -W "${RecvWindowSize}"
-	[ "${mdns}" -ne 0 ] && procd_add_mdns "ssh" "tcp" "$Port" "daemon=dropbear"
-	procd_set_param respawn
-	procd_close_instance
-}
-
-load_interfaces()
-{
-	config_get interface "$1" Interface
-	config_get enable "$1" enable 1
-
-	[ "${enable}" = "1" ] && interfaces=" ${interface} ${interfaces}"
-}
-
-boot()
-{
-	BOOT=1
-	start "$@"
-}
-
-start_service()
-{
-	hk_generate_as_needed
-
-	. /lib/functions.sh
-	. /lib/functions/network.sh
-
-	config_load "${NAME}"
-	config_foreach validate_section_dropbear dropbear dropbear_instance
-}
-
-service_triggers()
-{
-	local interfaces
-
-	procd_add_config_trigger "config.change" "dropbear" /etc/init.d/dropbear reload
-
-	config_load "${NAME}"
-	config_foreach load_interfaces dropbear
-
-	[ -n "${interfaces}" ] && {
-		for n in $interfaces ; do
-			procd_add_interface_trigger "interface.*" $n /etc/init.d/dropbear reload
-		done
-	}
-
-	procd_add_validation validate_section_dropbear
-}
-
-shutdown() {
-	# close all open connections
-	killall dropbear
-}
-
-killclients()
-{
-	local ignore=''
-	local server
-	local pid
-
-	# if this script is run from inside a client session, then ignore that session
-	pid="$$"
-	while [ "${pid}" -ne 0 ]
-	 do
-		# get parent process id
-		pid=$(cut -d ' ' -f 4 "/proc/${pid}/stat")
-		[ "${pid}" -eq 0 ] && break
-
-		# check if client connection
-		grep -F -q -e "${PROG}" "/proc/${pid}/cmdline" && {
-			append ignore "${pid}"
-			break
-		}
-	done
-
-	# get all server pids that should be ignored
-	for server in $(cat /var/run/${NAME}.*.pid)
-	 do
-		append ignore "${server}"
-	done
-
-	# get all running pids and kill client connections
-	local skip
-	for pid in $(pidof "${NAME}")
-	 do
-		# check if correct program, otherwise process next pid
-		grep -F -q -e "${PROG}" "/proc/${pid}/cmdline" || {
-			continue
-		}
-
-		# check if pid should be ignored (servers, ourself)
-		skip=0
-		for server in ${ignore}
-		 do
-			if [ "${pid}" = "${server}" ]
-			 then
-				skip=1
-				break
-			fi
-		done
-		[ "${skip}" -ne 0 ] && continue
-
-		# kill process
-		echo "${initscript}: Killing ${pid}..."
-		kill -KILL ${pid}
-	done
-}
-EOF_DBINIT
-    chmod 755 "$ov_dir/etc/init.d/dropbear"
+    [ -f "$ov_dir/etc/init.d/dropbear" ] && chmod 755 "$ov_dir/etc/init.d/dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/S19dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/K50dropbear"
     if [ -f "$ov_dir/etc/init.d/air6-nr" ] || [ -f "$ROM_TOOLS/etc/init.d/air6-nr" ]; then
@@ -483,52 +203,33 @@ EOF_DBINIT
         ln -sfn ../init.d/air6-netwatch "$ov_dir/etc/rc.d/K10air6-netwatch"
     fi
 
-    # Ensure native :50051 Modem WebUI (wind-server) starts reliably after atcid (:17171) & stays alive
-    mkdir -p "$ov_dir/usr/libexec" "$ov_dir/www/wind"
-    cat > "$ov_dir/etc/config/air6_wind" <<'EOF_AWIND'
-config wind 'main'
-	option enabled '1'
-	option config '/etc/config/wind.json'
-EOF_AWIND
-    chmod 644 "$ov_dir/etc/config/air6_wind"
-    cat > "$ov_dir/usr/libexec/air6-wind-start" <<'EOF_WSTART'
-#!/bin/sh
-i=0
-while [ "$i" -lt 45 ]; do
-	if pidof atcid >/dev/null 2>&1 && netstat -lnt 2>/dev/null | grep -q ':17171 '; then
-		break
-	fi
-	sleep 1
-	i=$((i + 1))
-done
-mkdir -p /etc/wind
-exec /usr/bin/wind-server -c "${1:-/etc/config/wind.json}" -dir /etc/wind
-EOF_WSTART
-    chmod 755 "$ov_dir/usr/libexec/air6-wind-start"
-    cat > "$ov_dir/etc/init.d/wind" <<'EOF_WINIT'
-#!/bin/sh /etc/rc.common
-START=99
-STOP=10
-USE_PROCD=1
-start_service() {
-	mkdir -p /etc/wind
-	procd_open_instance
-	procd_set_param command /usr/libexec/air6-wind-start /etc/config/wind.json
-	procd_set_param respawn 3600 3 0
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
-}
-EOF_WINIT
-    chmod 755 "$ov_dir/etc/init.d/wind"
-    rm -f "$ov_dir/etc/rc.d/S95wind" "$ov_dir/etc/rc.d/K10wind"
-    ln -sfn ../init.d/wind "$ov_dir/etc/rc.d/S99wind"
-    ln -sfn ../init.d/wind "$ov_dir/etc/rc.d/K10wind"
-    cat > "$ov_dir/www/wind/index.html" <<'EOF_WHTML'
-<!doctype html><html><head><meta charset="utf-8"><script>location.replace(location.protocol+"//"+location.hostname+":50051/");</script></head><body></body></html>
-EOF_WHTML
-    chmod 644 "$ov_dir/www/wind/index.html"
+    # Fix LuCI "Modem" menu & /wind/ entry so it opens AirOS 5G Modem Console cleanly (no 404)
+    cat > "$ov_dir/www/luci-static/resources/view/wind/index.js" <<'EOF_LUCI_MODEM'
+'use strict';
+'require view';
+return view.extend({
+	render: function() {
+		var url = window.location.protocol + '//' + window.location.hostname + '/';
+		window.location.replace(url);
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, '正在打开 5G Modem 控制台...'),
+			E('p', {}, E('a', { 'href': url }, '点击此处进入 5G Modem 控制台'))
+		]);
+	},
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});
+EOF_LUCI_MODEM
+    cp -f "$ov_dir/www/luci-static/resources/view/wind/index.js" "$ov_dir/www/luci-static/resources/view/wind/embedded-20261025.js"
+    cat > "$ov_dir/www/wind/index.html" <<'EOF_WIND_HTML'
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><script>location.replace("/");</script></head><body></body></html>
+EOF_WIND_HTML
+    chmod 644 "$ov_dir/www/luci-static/resources/view/wind/index.js" \
+              "$ov_dir/www/luci-static/resources/view/wind/embedded-20261025.js" \
+              "$ov_dir/www/wind/index.html"
 
+    # Auto-expand loop /overlay & self-heal stale NR disabled markers + lan_compat (192.168.3.1/24) NAT/DNS
     mkdir -p "$ov_dir/etc/uci-defaults"
     cat > "$ov_dir/etc/uci-defaults/99-air6-expand-overlay" <<'EOF_EXPAND_OV'
 #!/bin/sh
@@ -562,8 +263,8 @@ EOF_RCLOCAL
     chmod 755 "$ov_dir/etc/rc.local"
 }
 
-ROOTFS_EXP_SHA="6417103f204027541870a7a8aeb683b5e699071942171deac528b55123578917"
-ROOTFS_SIZE=113483776
+ROOTFS_EXP_SHA="17165c60ff1da84309d3cf0ebe97a06030001c1286758c63e465f11a3345e58c"
+ROOTFS_SIZE=112914432
 
 echo "  -> 正在解压目标 rootfs 镜像并挂载内置工具链 (兼容无 mkfs.ext4 的第三方固件) ..."
 RAW_ROOTFS_TMP="/tmp/_open_rootfs_$$.raw"
@@ -650,7 +351,7 @@ if [ "$OV_FS_TYPE" = "ext4" ] && [ "$OV_BACKING" = "/dev/mmcblk0p43" ] && [ "$OV
     rm -rf "$PKG_DIR/overlay"
     ensure_open_ssh_overlay "/overlay/upper_new"
     OVERLAY_LIVE_SWAP=1
-    echo "  [OK] /overlay/upper_new 预解压就绪"
+    echo "  [OK] /overlay/upper_new 预解压与 SSH 开放校验就绪"
 else
     STAGE_DATA="/tmp/_stage_data_$$"
     rm -rf "$STAGE_DATA"
@@ -894,7 +595,7 @@ fi
 \$BB reboot -f
 EOF_S2
         chmod 755 "$RAMROOT/stage2_dd.sh"
-        echo "[SUCCESS] 原版 OpenWrt 23.05.5 满血版 (作者 ID: macyoe) 正在通过 procd 卸载根分区完成最终切换！"
+        echo "[SUCCESS] AirOS 满血开源版本 (作者 ID: macyoe) 正在通过 procd 卸载根分区完成最终切换！"
         ubus call system sysupgrade "{\"prefix\":\"$RAMROOT\",\"path\":\"/tmp\",\"command\":\"/sh /stage2_dd.sh\"}" >/dev/null 2>&1 || true
         ram_bb sleep 10
         exit 0
@@ -909,7 +610,7 @@ echo "OK"
 ram_bb rm -f "$RAW_ROOTFS_TMP" "$RAW_MISC_TMP"
 
 ram_bb sync
-echo "[SUCCESS] 原版 OpenWrt 23.05.5 满血版 (作者 ID: macyoe) 刷入全部完成！"
+echo "[SUCCESS] AirOS 满血开源版本 (作者 ID: macyoe) 刷入全部完成！"
 if [ "$NO_REBOOT" != "1" ]; then
     ram_bb sleep 2
     ram_bb reboot -f

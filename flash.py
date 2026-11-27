@@ -53,7 +53,7 @@ STAGE1_IMAGES = [
     ("md1img.bin", "images/md1img.img.gz", 83886080, "434b0a1ebb729f7a0db84a92a1986c71a3a00587f2c1a8b75fa2d73e3a826caf"),
     ("md1dsp.bin", "images/md1dsp.img.gz", 10485760, "dcfd88be7b0c2a75cdaf8168f30ff50b4a8d13d63efe09d194f48136f2f5d1f7"),
     ("boot.bin", "images/boot.img.gz", 33554432, "e30ed1b58fa0dd990f52f528861cb5fe878b167ea2542c381825f88a5daf8a02"),
-    ("rootfs.bin", "images/rootfs.img.gz", 113483776, "6417103f204027541870a7a8aeb683b5e699071942171deac528b55123578917"),
+    ("rootfs.bin", "images/rootfs.img.gz", 112914432, "17165c60ff1da84309d3cf0ebe97a06030001c1286758c63e465f11a3345e58c"),
     ("qraw.bin", "images/qraw.img.gz", 3145728, "bcb0495b56d1cb623a08cb7cff26b6ccf5010869567fbbd16000be1b1a2be239"),
 ]
 
@@ -70,6 +70,7 @@ def init_host_console() -> None:
             k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
             k32.SetConsoleOutputCP(65001)
             k32.SetConsoleCP(65001)
+            # Disable Windows Console QuickEdit (0x0040) so clicking the window never freezes stdout
             h_in = k32.GetStdHandle(-10)
             mode = ctypes.c_uint32()
             if k32.GetConsoleMode(h_in, ctypes.byref(mode)):
@@ -81,7 +82,7 @@ def init_host_console() -> None:
 
 def print_banner() -> None:
     print("====================================================================", flush=True)
-    print(" SoftBank Air6 — 原版 OpenWrt 23.05.5 (20261109) 满血解锁版 v1.0.1 (2CC~4CC 载波聚合)", flush=True)
+    print(" SoftBank Air6 — AirOS 真正全量开源版 v1.0.1 (2CC~4CC 载波聚合)", flush=True)
     print(" 作者 ID: macyoe  |  官方交流 QQ 群: 1137666723", flush=True)
     print(" 全机型放行无拦截 · SSH(:22)/Web终端(:7681)/LuCI/ADB 全端口默认开放", flush=True)
     print(" [声明] 本固件永久免费开源共享，严禁任何形式倒卖改名收费！", flush=True)
@@ -301,6 +302,7 @@ def collect_candidate_ips(explicit_ip: str | None) -> list[str]:
     except Exception:
         pass
 
+    # Derive .1 (and .100 for 192.168.1.x) from all active local NIC subnets even when Wi-Fi owns default route
     for lip in local_ips:
         if lip.startswith(("192.168.", "10.", "172.")):
             prefix = ".".join(lip.split(".")[:3])
@@ -517,9 +519,11 @@ def discover_air6(
     ports = [explicit_port] if explicit_port else CANDIDATE_PORTS
     start_ts = time.time()
     deadline = start_ts + max(0, wait_sec)
+    round_idx = 0
     print("\n[连接检测] 正在自动扫描网线网关、常用管理地址与 USB 通道 ...", flush=True)
 
     while True:
+        round_idx += 1
         if not explicit_ip:
             adb_hit = probe_air6_adb(key_path, pub_line)
             if adb_hit is not None:
@@ -535,6 +539,7 @@ def discover_air6(
             if is_open and register_key_interactive(ip, port, key_path, pub_line):
                 return ip, port
 
+        # Check if any candidate IP is an older sealed AirOS Pro with HTTP :80 open but SSH :22 closed
         for ip in ips:
             if not tcp_open(ip, 22, timeout=0.5) and try_upgrade_older_airos_http(ip):
                 if register_key_interactive(ip, 22, key_path, pub_line):
@@ -652,11 +657,20 @@ def run_brom_stage1(mtkclient_dir: Path | None) -> None:
 
 
 def heal_post_reboot_state(ip: str, key_path: Path | None = None) -> None:
+    """
+    Ensures clean /data mount, removes any stale NR disabled markers from prior firmware,
+    enables lan_compat (192.168.3.1/24) firewall + DNS forwarding, and kicks n41/CA provisioning.
+    """
     heal_cmd = (
         "rm -f /data/air6-nr/disabled /etc/air6-nr.disabled 2>/dev/null || true; "
         "killall -9 mipc_wan_cli 2>/dev/null || true; "
-        "if [ -f /usr/lib/air6-nr/start.sh ]; then sed -i '/air6-ota-core/d' /usr/lib/air6-nr/start.sh 2>/dev/null || true; sed -i 's/kill \"\\$p\" 2>\\/dev\\/null/kill -9 \"\\$p\" 2>\\/dev\\/null; killall -9 mipc_wan_cli 2>\\/dev\\/null || true/g' /usr/lib/air6-nr/start.sh 2>/dev/null || true; fi; "
-        "if [ -f /usr/sbin/air6-netwatch ]; then sed -i 's/kill \"\\$p\" 2>\\/dev\\/null/kill -9 \"\\$p\" 2>\\/dev\\/null; killall -9 mipc_wan_cli 2>\\/dev\\/null || true/g' /usr/sbin/air6-netwatch 2>/dev/null || true; fi; "
+        "if [ -f /usr/lib/air6-nr/start.sh ]; then "
+        "sed -i '/air6-ota-core/d' /usr/lib/air6-nr/start.sh 2>/dev/null || true; "
+        "sed -i 's/kill \"\\$p\" 2>\\/dev\\/null/kill -9 \"\\$p\" 2>\\/dev\\/null; killall -9 mipc_wan_cli 2>\\/dev\\/null || true/g' /usr/lib/air6-nr/start.sh 2>/dev/null || true; "
+        "fi; "
+        "if [ -f /usr/sbin/air6-netwatch ]; then "
+        "sed -i 's/kill \"\\$p\" 2>\\/dev\\/null/kill -9 \"\\$p\" 2>\\/dev\\/null; killall -9 mipc_wan_cli 2>\\/dev\\/null || true/g' /usr/sbin/air6-netwatch 2>/dev/null || true; "
+        "fi; "
         "if uci -q get network.lan_compat >/dev/null 2>&1; then "
         "if ! uci -q get firewall.@zone[0].network 2>/dev/null | tr ' ' '\\n' | grep -qx 'lan_compat'; then "
         "uci -q add_list firewall.@zone[0].network='lan_compat'; uci -q commit firewall; /etc/init.d/firewall reload >/dev/null 2>&1 || true; "
@@ -670,6 +684,20 @@ def heal_post_reboot_state(ip: str, key_path: Path | None = None) -> None:
         "(/bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1 &) || true; "
         "fi"
     )
+    n41_gz = REPO_DIR / "tools" / "n41_native_runner.gz"
+    if n41_gz.exists():
+        try:
+            subprocess.run(
+                ssh_base_args(ip, 22, key_path=key_path, batch=True)
+                + ["mkdir -p /usr/lib/air6-nr && gzip -dc > /usr/lib/air6-nr/n41_native_runner.new && chmod 755 /usr/lib/air6-nr/n41_native_runner.new && mv -f /usr/lib/air6-nr/n41_native_runner.new /usr/lib/air6-nr/n41_native_runner"],
+                input=n41_gz.read_bytes(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=12,
+                check=False,
+            )
+        except Exception:
+            pass
     try:
         subprocess.run(
             ssh_base_args(ip, 22, key_path=key_path, batch=True) + [heal_cmd],
@@ -682,31 +710,52 @@ def heal_post_reboot_state(ip: str, key_path: Path | None = None) -> None:
         pass
 
 
+def warn_if_static_pc_ip() -> None:
+    if os.name != "nt":
+        return
+    try:
+        ipcfg = subprocess.check_output(["ipconfig", "/all"], text=True, errors="ignore", timeout=4)
+        if re.search(r"192\.168\.3\.\d+", ipcfg) and not re.search(r"192\.168\.1\.1\d\d", ipcfg):
+            print("  [网卡提示] 检测到电脑网卡当前可能固定在 192.168.3.x 静态地址，建议将网卡改回【自动获得 IP 地址 / 自动获得 DNS】以获得最佳双栈上网体验！", flush=True)
+    except Exception:
+        pass
+
+
 def verify_post_reboot(key_path: Path | None = None, wait_sec: int = 120) -> None:
-    print(f"\n[刷后验收] 正在等待路由器重启进入原版 OpenWrt 23.05.5 并自动巡检 SSH (:22) 与 n41 射频 (约 60~{wait_sec} 秒) ...", flush=True)
+    print(f"\n[刷后验收] 正在等待路由器重启上线并自动巡检 SSH (:22)、n41 全频段与网络转发 (约 60~{wait_sec} 秒) ...", flush=True)
     time.sleep(25)
     deadline = time.time() + max(30, wait_sec - 25)
     for_ips = ["192.168.1.100", "192.168.3.1"]
 
     while time.time() < deadline:
         for ip in for_ips:
-            if tcp_open(ip, 80, timeout=1.5) and tcp_open(ip, 22, timeout=1.5):
-                heal_post_reboot_state(ip, key_path)
-                open_ports = [p for p in [22, 80, 3300, 7681, 50051] if tcp_open(ip, p, timeout=0.8)]
-                print("\n====================================================================", flush=True)
-                print(" [PASS] 原版 OpenWrt 23.05.5 (20261109) 满血版刷入与 SSH/射频校验成功！", flush=True)
-                print(f"  - 原版 OP 后台 : http://{ip}/cgi-bin/luci/ (用户名 root，密码留空)", flush=True)
-                print(f"  - 原版 Modem 页: http://{ip}:50051/", flush=True)
-                print(f"  - SSH 终端登录 : ssh root@{ip} (端口 22 免密已确认开启)", flush=True)
-                print(f"  - Web 网页终端 : http://{ip}:7681  |  局域网测速: http://{ip}:3300", flush=True)
-                print(f"  - 已开放端口   : {open_ports}", flush=True)
-                print("  - 默认 Wi-Fi 7 : AP_MTK_MLO / AP_MTK_2.4G (初始密码: 12345678)", flush=True)
-                print("  - 作者 ID: macyoe  |  官方交流 QQ 群: 1137666723", flush=True)
-                print("====================================================================", flush=True)
-                return
+            if not tcp_open(ip, 80, timeout=1.5):
+                continue
+            try:
+                with urllib.request.urlopen(f"http://{ip}/cgi-bin/air6-api?action=ota_status", timeout=5) as r1:
+                    ota = json.loads(r1.read().decode("utf-8", "ignore"))
+                with urllib.request.urlopen(f"http://{ip}/cgi-bin/air6-api?action=telemetry", timeout=6) as r2:
+                    tele = json.loads(r2.read().decode("utf-8", "ignore"))
+                if ota.get("ok") and tele.get("ok") and tcp_open(ip, 22, timeout=1.5):
+                    heal_post_reboot_state(ip, key_path)
+                    open_ports = [p for p in [22, 80, 3300, 7681] if tcp_open(ip, p, timeout=0.8)]
+                    print("\n====================================================================", flush=True)
+                    print(" [PASS] AirOS 满血全量开源版 (作者 ID: macyoe) 刷入、SSH 与射频自检全部成功！", flush=True)
+                    print(f"  - AirOS 控制台: http://{ip}/", flush=True)
+                    print(f"  - OpenWrt LuCI: http://{ip}/cgi-bin/luci/ (root 免密)", flush=True)
+                    print(f"  - SSH 终端登录: ssh root@{ip} (端口 22 免密已确认开启)", flush=True)
+                    print(f"  - Web 网页终端: http://{ip}:7681  |  局域网测速: http://{ip}:3300", flush=True)
+                    print(f"  - 已开放端口  : {open_ports}", flush=True)
+                    print("  - 默认 Wi-Fi 7: AP_MTK_MLO / AP_MTK_2.4G (初始密码: 12345678)", flush=True)
+                    print("  - 官方 QQ 群  : 1137666723", flush=True)
+                    warn_if_static_pc_ip()
+                    print("====================================================================", flush=True)
+                    return
+            except Exception:
+                pass
         time.sleep(4)
 
-    print("\n[完成] 刷写指令已执行完毕！请拔插网线（确保网卡自动获取 IP/DNS）或连接 Wi-Fi (AP_MTK_MLO，密码 12345678) 访问 http://192.168.1.100/", flush=True)
+    print("\n[完成] 刷写指令已执行完毕！请拔插一次网线（确保网卡设为自动获取 IP/DNS）或连接 Wi-Fi (AP_MTK_MLO，密码 12345678) 访问 http://192.168.1.100", flush=True)
 
 
 def main() -> None:
@@ -812,11 +861,23 @@ def main() -> None:
     ) as proc:
         assert proc.stdin is not None
         with tarfile.open(fileobj=proc.stdin, mode="w|", format=tarfile.USTAR_FORMAT) as tf:
-            # Build subset checksums.sha256 for the uploaded target bundle
+            upload_rels = [
+                rel for rel in [
+                    "images",
+                    "nvdata_patch",
+                    "overlay",
+                    "tools/n41_native_runner.gz",
+                    "src/backend/start.sh",
+                    "src/backend/air6-netwatch.sh",
+                    "scripts/flash_open_target.sh",
+                    "scripts/backup_device.sh",
+                ]
+                if (REPO_DIR / rel).exists()
+            ]
             full_cs = (REPO_DIR / "checksums.sha256").read_text(encoding="utf-8").splitlines()
             sub_cs = [
                 ln for ln in full_cs
-                if any(p in ln for p in ("images/", "nvdata_patch/", "overlay/", "scripts/flash_open_target.sh", "scripts/backup_device.sh"))
+                if any(p in ln for p in ("images/", "nvdata_patch/", "overlay/", "tools/n41_native_runner.gz", "scripts/flash_open_target.sh", "scripts/backup_device.sh"))
             ]
             cs_bytes = ("\n".join(sub_cs) + "\n").encode("utf-8")
             ti = tarfile.TarInfo(name="checksums.sha256")
@@ -825,7 +886,7 @@ def main() -> None:
             ti.mtime = int(time.time())
             import io
             tf.addfile(ti, io.BytesIO(cs_bytes))
-            for rel in ["images", "nvdata_patch", "overlay", "scripts/flash_open_target.sh", "scripts/backup_device.sh"]:
+            for rel in upload_rels:
                 tf.add(str(REPO_DIR / rel), arcname=rel)
         proc.stdin.close()
         if proc.wait() != 0:
