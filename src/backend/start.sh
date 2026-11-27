@@ -421,6 +421,7 @@ else
     done
     apply_rc=1
     for _try in 1 2; do
+        [ ! -f "$run/native/modem_restart_required" ] && rm -rf "$run/native"
         if "$n41_bin" apply-rf-off "$base/n41_derived_rx.profile" "$run/native" >/dev/null 2>&1; then
             apply_rc=0
             break

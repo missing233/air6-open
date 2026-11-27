@@ -7,7 +7,9 @@
 #include "tpc_policy_tables.inc"
 
 #define N41_SHADOW_CAP     0x0dccU
-#define CA_MML1_CAP        0xd430U
+#define CA_MML1_CAP        0x20000U
+#define CA_UHEAD9_OFF      0x0d430U
+#define CA_UHEAD8_OFF      0x22420U
 #define N41_BASE           (g_md->n41_base)
 #define N41_LIMIT          (g_md->n41_limit)
 #define CA_MML1_BASE       (g_md->usage_hash - CA_MML1_CAP)
@@ -61,6 +63,7 @@ static unsigned char src_rx[2][1364],factory_rx[2][1364],axis_rx[2][68];
 static unsigned char src_tx_n1[452],src_tx_n8[452],src_rx_n18[3][1364];
 static unsigned char poc_nv_56832[32744],poc_nv_56839[61004];
 static U used,ca_used,oldpart,oldroute,oldpa,newpart,newroute,newpa;
+static U ca_ro_off[1024],ca_ro_len[1024],ca_ro_cnt;
 static U oldcacnt,oldcagrpcnt,oldcaremap,oldcagrp,oldcaptrs,oldcahpue,oldcasrs,oldcafpwr;
 static U newcacnt,newcagrpcnt,newcaremap,newcagrp,newcaptrs,newcahpue,newcasrs,newcafpwr;
 static U new_sku_ptr,new_ant_root_ptr,new_cal_root_ptr,new_lte_cap_ptr,new_nr_cap_ptr;
@@ -143,10 +146,22 @@ static U add(const unsigned char *data,U n){
  used=(used+3U)&~3U;if(used+n>sizeof(shadow))return 0;U addr=N41_BASE+used;memcpy(shadow+used,data,n);used+=n;return addr;
 }
 static U ca_add(const void *data,U n){
- ca_used=(ca_used+3U)&~3U;if(ca_used+n>sizeof(ca_sh))return 0;U addr=CA_MML1_BASE+ca_used;memcpy(ca_sh+ca_used,data,n);ca_used+=n;return addr;
+ ca_used=(ca_used+3U)&~3U;if(ca_used+n>sizeof(ca_sh))return 0;
+ U addr=CA_MML1_BASE+ca_used;memcpy(ca_sh+ca_used,data,n);ca_used+=n;return addr;
+}
+static U ca_add_ro(const void *data,U n){
+ for(U i=0;i<ca_ro_cnt;i++){
+  if(ca_ro_len[i]>=n&&!memcmp(ca_sh+ca_ro_off[i],data,n))return CA_MML1_BASE+ca_ro_off[i];
+ }
+ U addr=ca_add(data,n);
+ if(addr&&ca_ro_cnt<1024U){ca_ro_off[ca_ro_cnt]=addr-CA_MML1_BASE;ca_ro_len[ca_ro_cnt]=n;ca_ro_cnt++;}
+ return addr;
 }
 static int fix(U addr,U offset,U value){if(addr<N41_BASE||addr+offset+4U>N41_BASE+used)return -202;w32(shadow+addr-N41_BASE+offset,value);return 0;}
-static int ca_fix(U addr,U offset,U value){if(addr<CA_MML1_BASE||addr+offset+4U>CA_MML1_BASE+ca_used)return -302;w32(ca_sh+addr-CA_MML1_BASE+offset,value);return 0;}
+static int ca_fix(U addr,U offset,U value){
+ if(addr<CA_MML1_BASE||addr+offset+4U>CA_MML1_BASE+ca_used)return -302;
+ w32(ca_sh+addr-CA_MML1_BASE+offset,value);return 0;
+}
 
 static int read_profile(const char *path){
  unsigned char b[32+MAX_TX*12];U n;TRY(load(path,b,sizeof(b),&n));
@@ -378,7 +393,7 @@ static int synth_non_ncca_group(U rgns,const U *dl_b,const U *ul_b,U ul_cnt,unsi
   if(k<ul_cnt){w16(ulb_raw+k*4U,0x0020U);w16(ulb_raw+k*4U+2U,ul_b[k]);}
   else{w16(ulb_raw+k*4U,0x0000U);w16(ulb_raw+k*4U+2U,0xfffdU);}
  }
- U dlb_addr=ca_add(dlb_raw,rgns*4U),ulb_addr=ca_add(ulb_raw,ul_slots*4U);
+ U dlb_addr=ca_add_ro(dlb_raw,rgns*4U),ulb_addr=ca_add_ro(ulb_raw,ul_slots*4U);
  if(!dlb_addr||!ulb_addr)return -313;
  U n_r2=(rgns==3U)?di[2]->nrx:1U,n_t=(ul_cnt==1U)?ui[0]->ntx:1U;
  U first_sn=0,prev_sn=0;
@@ -400,7 +415,7 @@ static int synth_non_ncca_group(U rgns,const U *dl_b,const U *ul_b,U ul_cnt,unsi
      U fc_off=sc_off+rgns*ul_slots*2U;
      for(U k=0;k<rgns;k++)w16(pl+fc_off+k*2U,di[k]->comp);
      pl[psz-2U]=(unsigned char)ui[0]->ant;pl[psz-1U]=0U;
-     U pl_addr=ca_add(pl,psz);if(!pl_addr)return -313;
+     U pl_addr=ca_add_ro(pl,psz);if(!pl_addr)return -313;
      w32(sn+0U,0U);w32(sn+4U,rgns<<16);w32(sn+8U,pl_addr);
      U sn_addr=ca_add(sn,12U);if(!sn_addr)return -313;
      if(!first_sn)first_sn=sn_addr;
@@ -449,7 +464,7 @@ static int clone_live_usage_entry(U rgns,const unsigned char src_ur[20],int rema
   if(b==77U)w16(nulb+u*4U+2U,78U);
   else if(donor_b&&b==donor_b)w16(nulb+u*4U+2U,dst_b);
  }
- U dlb_addr=ca_add(ndlb,rgns*4U),ulb_addr=ca_add(nulb,ul_slots*4U);
+ U dlb_addr=ca_add_ro(ndlb,rgns*4U),ulb_addr=ca_add_ro(nulb,ul_slots*4U);
  if(!dlb_addr||!ulb_addr)return -314;
 
  U snp=r32(src_ur),first_sn=0,prev_sn=0,guard=0;
@@ -496,7 +511,7 @@ static int clone_live_usage_entry(U rgns,const unsigned char src_ur[20],int rema
   if(r16(ulb+2U)==77U)pl[psz-2U]=8U;
   else if(donor_b&&r16(ulb+2U)==donor_b)pl[psz-2U]=(unsigned char)dst_oa->ant;
 
-  U new_pl=ca_add(pl,psz);if(!new_pl)return -314;
+  U new_pl=ca_add_ro(pl,psz);if(!new_pl)return -314;
   unsigned char nsn[12]={0};
   w32(nsn+0U,0U);w32(nsn+4U,r32(sn+4U));w32(nsn+8U,new_pl);
   U new_sn=ca_add(nsn,12U);if(!new_sn)return -314;
@@ -523,9 +538,9 @@ static int calc_ur_bucket(U rgns,const unsigned char ur[20],U *bkt){
 }
 
 static int build_sorted_usage_slice(U slice_idx,U rgns,unsigned char entries[][20],U total_n){
- unsigned char sorted[120][20];
- U bkts[120],first_idx[29],cnt_bkt[29];
- if(total_n>120U)return -319;
+ unsigned char sorted[160][20];
+ U bkts[160],first_idx[29],cnt_bkt[29];
+ if(total_n>160U)return -319;
  for(U i=0;i<total_n;i++)TRY(calc_ur_bucket(rgns,entries[i],&bkts[i]));
  U out_i=0;
  for(U b=0;b<29U;b++){
@@ -747,12 +762,13 @@ static int prepare_fullband_cdf_shadow(void){
 }
 
 static int prepare_ca_and_mml1_shadow(int include_fullband_cdf){
- ca_used=0;memset(ca_sh,0,sizeof(ca_sh));
+ ca_used=0;ca_ro_cnt=0;memset(ca_sh,0,sizeof(ca_sh));
  unsigned char uhead_all[96];
  TRY(readmem(g_md->usage_head,uhead_all,96U));
- if(r32(uhead_all+9*8U)!=CA_MML1_BASE||r16(uhead_all+9*8U+4U)!=0U||r16(uhead_all+10*8U+4U)!=0U||r16(uhead_all+11*8U+4U)!=0U)return -300;
+ if(r32(uhead_all+9*8U)!=(g_md->usage_hash-CA_UHEAD9_OFF)||r16(uhead_all+9*8U+4U)!=0U||r16(uhead_all+10*8U+4U)!=0U||r16(uhead_all+11*8U+4U)!=0U)return -300;
  for(U s=0;s<3U;s++){olduh_ptr[s]=r32(uhead_all+(6U+s)*8U);olduh_cnt[s]=r16(uhead_all+(6U+s)*8U+4U);}
  if(olduh_cnt[0]!=23U||olduh_cnt[1]!=21U||olduh_cnt[2]!=12U)return -301;
+ if(olduh_ptr[2]!=(g_md->usage_hash-CA_UHEAD8_OFF)&&!heap(olduh_ptr[2]))return -300;
 
  if(include_fullband_cdf){TRY(prepare_fullband_cdf_shadow());}
 
@@ -812,7 +828,7 @@ static int prepare_ca_and_mml1_shadow(int include_fullband_cdf){
  if(!newcaptrs||!newcaremap||!newcagrp||!newcahpue||!newcasrs||!newcafpwr)return -217;
 
  /* 2. Prepare MML1 usage_head[6/7/8] & usage_hash[186..359] */
- unsigned char u6[112][20],u7[112][20],u8[32][20];
+ unsigned char u6[160][20],u7[160][20],u8[64][20];
  U n6=23U,n7=21U,n8=12U;
  TRY(readmem(olduh_ptr[0],u6[0],23U*20U));
  TRY(readmem(olduh_ptr[1],u7[0],21U*20U));
@@ -821,22 +837,22 @@ static int prepare_ca_and_mml1_shadow(int include_fullband_cdf){
  /* 2a. Clone all live n77 -> n78 sibling groups + n1+n78C & n8+n78C NCCA groups! */
  for(U i=0;i<23U;i++){
   int cr=0;unsigned char ur[20];
-  TRY(clone_live_usage_entry(2U,u6[i],0,ur,&cr));if(cr)memcpy(u6[n6++],ur,20U);
+  TRY(clone_live_usage_entry(2U,u6[i],0,ur,&cr));if(cr){if(n6>=160U)return -319;memcpy(u6[n6++],ur,20U);}
   if(include_fullband_cdf){
-   TRY(clone_live_usage_entry(2U,u6[i],2,ur,&cr));if(cr)memcpy(u6[n6++],ur,20U); /* (3,77)->(1,78) */
-   TRY(clone_live_usage_entry(2U,u6[i],3,ur,&cr));if(cr)memcpy(u6[n6++],ur,20U); /* (28,77)->(8,78) */
+   TRY(clone_live_usage_entry(2U,u6[i],2,ur,&cr));if(cr){if(n6>=160U)return -319;memcpy(u6[n6++],ur,20U);} /* (3,77)->(1,78) */
+   TRY(clone_live_usage_entry(2U,u6[i],3,ur,&cr));if(cr){if(n6>=160U)return -319;memcpy(u6[n6++],ur,20U);} /* (28,77)->(8,78) */
   }
  }
  for(U i=0;i<21U;i++){
   int cr=0;unsigned char ur[20];
-  TRY(clone_live_usage_entry(3U,u7[i],0,ur,&cr));if(cr)memcpy(u7[n7++],ur,20U);
-  TRY(clone_live_usage_entry(3U,u7[i],1,ur,&cr));if(cr)memcpy(u7[n7++],ur,20U); /* (3,77,77)->(41,78,78) */
+  TRY(clone_live_usage_entry(3U,u7[i],0,ur,&cr));if(cr){if(n7>=160U)return -319;memcpy(u7[n7++],ur,20U);}
+  TRY(clone_live_usage_entry(3U,u7[i],1,ur,&cr));if(cr){if(n7>=160U)return -319;memcpy(u7[n7++],ur,20U);} /* (3,77,77)->(41,78,78) */
   if(include_fullband_cdf){
-   TRY(clone_live_usage_entry(3U,u7[i],2,ur,&cr));if(cr)memcpy(u7[n7++],ur,20U); /* (3,77,77)->(1,78,78) */
-   TRY(clone_live_usage_entry(3U,u7[i],3,ur,&cr));if(cr)memcpy(u7[n7++],ur,20U); /* (28,77,77)->(8,78,78) */
+   TRY(clone_live_usage_entry(3U,u7[i],2,ur,&cr));if(cr){if(n7>=160U)return -319;memcpy(u7[n7++],ur,20U);} /* (3,77,77)->(1,78,78) */
+   TRY(clone_live_usage_entry(3U,u7[i],3,ur,&cr));if(cr){if(n7>=160U)return -319;memcpy(u7[n7++],ur,20U);} /* (28,77,77)->(8,78,78) */
   }
  }
- for(U i=0;i<12U;i++){int cr=0;unsigned char ur[20];TRY(clone_live_usage_entry(4U,u8[i],0,ur,&cr));if(cr)memcpy(u8[n8++],ur,20U);}
+ for(U i=0;i<12U;i++){int cr=0;unsigned char ur[20];TRY(clone_live_usage_entry(4U,u8[i],0,ur,&cr));if(cr){if(n8>=64U)return -319;memcpy(u8[n8++],ur,20U);}}
 
  /* 2b. Synthesize non-NCCA domestic 2rgn & 3rgn groups */
  static const struct { U dl[2],ul[2],ucnt; } syn2_base[7] = {
@@ -844,7 +860,7 @@ static int prepare_ca_and_mml1_shadow(int include_fullband_cdf){
   {{ 3U,28U},{ 3U,0U},1U}, {{ 3U,28U},{28U,0U},1U},
   {{41U,78U},{41U,0U},1U}, {{41U,78U},{78U,0U},1U}, {{41U,78U},{41U,78U},2U}
  };
- for(U i=0;i<7U;i++){TRY(synth_non_ncca_group(2U,syn2_base[i].dl,syn2_base[i].ul,syn2_base[i].ucnt,u6[n6]));n6++;}
+ for(U i=0;i<7U;i++){if(n6>=160U)return -319;TRY(synth_non_ncca_group(2U,syn2_base[i].dl,syn2_base[i].ul,syn2_base[i].ucnt,u6[n6]));n6++;}
 
  if(include_fullband_cdf){
   static const struct { U dl[2],ul[2],ucnt; } syn2_ext[10] = {
@@ -853,7 +869,7 @@ static int prepare_ca_and_mml1_shadow(int include_fullband_cdf){
    {{ 8U,41U},{ 8U, 0U},1U}, {{ 8U,41U},{41U, 0U},1U},
    {{ 1U, 3U},{ 1U, 0U},1U}, {{ 1U, 3U},{ 3U, 0U},1U}
   };
-  for(U i=0;i<10U;i++){TRY(synth_non_ncca_group(2U,syn2_ext[i].dl,syn2_ext[i].ul,syn2_ext[i].ucnt,u6[n6]));n6++;}
+  for(U i=0;i<10U;i++){if(n6>=160U)return -319;TRY(synth_non_ncca_group(2U,syn2_ext[i].dl,syn2_ext[i].ul,syn2_ext[i].ucnt,u6[n6]));n6++;}
  }
 
  static const struct { U dl[3],ul[2],ucnt; } syn3[20] = {
@@ -866,7 +882,7 @@ static int prepare_ca_and_mml1_shadow(int include_fullband_cdf){
   {{ 3U,28U,79U},{ 3U, 0U},1U}, {{ 3U,28U,79U},{28U, 0U},1U}, {{ 3U,28U,79U},{79U, 0U},1U},
   {{ 3U,28U,79U},{ 3U,79U},2U}, {{ 3U,28U,79U},{28U,79U},2U}
  };
- for(U i=0;i<20U;i++){TRY(synth_non_ncca_group(3U,syn3[i].dl,syn3[i].ul,syn3[i].ucnt,u7[n7]));n7++;}
+ for(U i=0;i<20U;i++){if(n7>=160U)return -319;TRY(synth_non_ncca_group(3U,syn3[i].dl,syn3[i].ul,syn3[i].ucnt,u7[n7]));n7++;}
 
  TRY(build_sorted_usage_slice(0U,2U,u6,n6));
  TRY(build_sorted_usage_slice(1U,3U,u7,n7));

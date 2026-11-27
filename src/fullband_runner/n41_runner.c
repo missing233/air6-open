@@ -117,7 +117,8 @@ static int apply(const char *profile_path,const char *dir){
  int rc,meta=0,dirty=0,poc_saved=0;
  TRY(detect_modem_profile());TRY(read_profile(profile_path));TRY(require_rf_off());
  U before;TRY(readword(ADDR_BOOT_MODE,&before));if((before&255U)!=1U)return -255;
- if(mkdir(dir,0700))return -256;snprintf(state,sizeof(state),"%s",dir);
+ (void)mkdir(dir,0700);snprintf(state,sizeof(state),"%s",dir);
+ {unsigned char mr[8];U mrn=0;if(!read_record("modem_restart_required",mr,sizeof(mr),&mrn)&&mrn>0)return -256;}
  TRY(boot_save());TRY(record("md_profile",g_md->name,8U));TRY(lifetime_arm());
  memset(&ac,0,sizeof(ac));ac.magic=0x3141344eU;ac.version=3U;ac.oldcookie=lifetime_old;ac.ntx=pr.ntx;
 

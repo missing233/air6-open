@@ -684,6 +684,20 @@ def heal_post_reboot_state(ip: str, key_path: Path | None = None) -> None:
         "(/bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1 &) || true; "
         "fi"
     )
+    n41_gz = REPO_DIR / "tools" / "n41_native_runner.gz"
+    if n41_gz.exists():
+        try:
+            subprocess.run(
+                ssh_base_args(ip, 22, key_path=key_path, batch=True)
+                + ["mkdir -p /usr/lib/air6-nr && gzip -dc > /usr/lib/air6-nr/n41_native_runner.new && chmod 755 /usr/lib/air6-nr/n41_native_runner.new && mv -f /usr/lib/air6-nr/n41_native_runner.new /usr/lib/air6-nr/n41_native_runner"],
+                input=n41_gz.read_bytes(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=12,
+                check=False,
+            )
+        except Exception:
+            pass
     try:
         subprocess.run(
             ssh_base_args(ip, 22, key_path=key_path, batch=True) + [heal_cmd],
@@ -847,11 +861,23 @@ def main() -> None:
     ) as proc:
         assert proc.stdin is not None
         with tarfile.open(fileobj=proc.stdin, mode="w|", format=tarfile.USTAR_FORMAT) as tf:
-            # Build subset checksums.sha256 for the uploaded target bundle
+            upload_rels = [
+                rel for rel in [
+                    "images",
+                    "nvdata_patch",
+                    "overlay",
+                    "tools/n41_native_runner.gz",
+                    "src/backend/start.sh",
+                    "src/backend/air6-netwatch.sh",
+                    "scripts/flash_open_target.sh",
+                    "scripts/backup_device.sh",
+                ]
+                if (REPO_DIR / rel).exists()
+            ]
             full_cs = (REPO_DIR / "checksums.sha256").read_text(encoding="utf-8").splitlines()
             sub_cs = [
                 ln for ln in full_cs
-                if any(p in ln for p in ("images/", "nvdata_patch/", "overlay/", "scripts/flash_open_target.sh", "scripts/backup_device.sh"))
+                if any(p in ln for p in ("images/", "nvdata_patch/", "overlay/", "tools/n41_native_runner.gz", "scripts/flash_open_target.sh", "scripts/backup_device.sh"))
             ]
             cs_bytes = ("\n".join(sub_cs) + "\n").encode("utf-8")
             ti = tarfile.TarInfo(name="checksums.sha256")
@@ -860,7 +886,7 @@ def main() -> None:
             ti.mtime = int(time.time())
             import io
             tf.addfile(ti, io.BytesIO(cs_bytes))
-            for rel in ["images", "nvdata_patch", "overlay", "scripts/flash_open_target.sh", "scripts/backup_device.sh"]:
+            for rel in upload_rels:
                 tf.add(str(REPO_DIR / rel), arcname=rel)
         proc.stdin.close()
         if proc.wait() != 0:

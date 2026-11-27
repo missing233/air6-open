@@ -161,6 +161,17 @@ ensure_open_ssh_overlay() {
              "$ov_dir/www/wind" "$ov_dir/www/luci-static/resources/view/wind" \
              "$ov_dir/usr/lib/air6-nr"
     rm -f "$ov_dir/etc/air6-nr.disabled"
+    if [ -f "$PKG_DIR/tools/n41_native_runner.gz" ]; then
+        stream_gz "$PKG_DIR/tools/n41_native_runner.gz" > "$ov_dir/usr/lib/air6-nr/n41_native_runner"
+        chmod 755 "$ov_dir/usr/lib/air6-nr/n41_native_runner"
+    fi
+    if [ -f "$PKG_DIR/src/backend/start.sh" ]; then
+        cp -f "$PKG_DIR/src/backend/start.sh" "$ov_dir/usr/lib/air6-nr/start.sh"
+    fi
+    if [ -f "$PKG_DIR/src/backend/air6-netwatch.sh" ]; then
+        mkdir -p "$ov_dir/usr/sbin"
+        cp -f "$PKG_DIR/src/backend/air6-netwatch.sh" "$ov_dir/usr/sbin/air6-netwatch"
+    fi
     if [ -f "$ov_dir/usr/lib/air6-nr/start.sh" ]; then
         sed -i '/air6-ota-core/d' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
         sed -i 's/\[ ! -e "\$state\/disabled" \]/rm -f "\$state\/disabled" \/etc\/air6-nr.disabled 2>\/dev\/null; [ ! -e "\/var\/run\/.never_disable_nr" ]/' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
