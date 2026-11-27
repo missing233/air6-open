@@ -83,7 +83,10 @@ echo ""
 echo "=== [阶段 2/5] 安全注入 NL06_001 射频继承表与 NLCA_001 满血多载波表 ==="
 TEMP_NV_MNT=""
 NV_ROOT="/mnt/vendor/nvdata"
-if ! mount | grep -q " on /mnt/vendor/nvdata "; then
+EXISTING_NV_MNT="$(awk '$1 == "/dev/mmcblk0p6" {print $2; exit}' /proc/mounts 2>/dev/null || true)"
+if [ -n "$EXISTING_NV_MNT" ]; then
+    NV_ROOT="$EXISTING_NV_MNT"
+elif ! mount | grep -q " on /mnt/vendor/nvdata "; then
     TEMP_NV_MNT="/tmp/_mnt_nvdata_$$"
     mkdir -p "$TEMP_NV_MNT"
     if mount -t ext4 /dev/mmcblk0p6 "$TEMP_NV_MNT" 2>/dev/null; then
@@ -489,53 +492,126 @@ EOF_WINIT
 <!doctype html><html><head><meta charset="utf-8"><script>location.replace(location.protocol+"//"+location.hostname+":50051/");</script></head><body></body></html>
 EOF_WHTML
     chmod 644 "$ov_dir/www/wind/index.html"
+
+    mkdir -p "$ov_dir/etc/uci-defaults"
+    cat > "$ov_dir/etc/uci-defaults/99-air6-expand-overlay" <<'EOF_EXPAND_OV'
+#!/bin/sh
+for ldev in $(awk '$2 == "/overlay" && $1 ~ /^\/dev\/loop/ {print $1}' /proc/mounts); do
+	resize2fs "$ldev" >/dev/null 2>&1 || true
+done
+exit 0
+EOF_EXPAND_OV
+    chmod 755 "$ov_dir/etc/uci-defaults/99-air6-expand-overlay"
 }
 
+ROOTFS_EXP_SHA="6417103f204027541870a7a8aeb683b5e699071942171deac528b55123578917"
+ROOTFS_SIZE=113483776
+
+echo "  -> 正在解压目标 rootfs 镜像并挂载内置工具链 (兼容无 mkfs.ext4 的第三方固件) ..."
+RAW_ROOTFS_TMP="/tmp/_open_rootfs_$$.raw"
+stream_gz "$PKG_DIR/images/rootfs.img.gz" > "$RAW_ROOTFS_TMP"
+rm -f "$PKG_DIR"/images/rootfs.img.gz*
+got_pre_sha="$(sha256sum "$RAW_ROOTFS_TMP" | awk '{print $1}')"
+if [ "$got_pre_sha" != "$ROOTFS_EXP_SHA" ]; then
+    echo "[FATAL] 目标 rootfs 解压校验失败: 期望 $ROOTFS_EXP_SHA 实际 $got_pre_sha" >&2
+    exit 1
+fi
+
+ROM_TOOLS="/tmp/_rom_tools_$$"
+mkdir -p "$ROM_TOOLS"
+[ -c /dev/loop-control ] || mknod /dev/loop-control c 10 237 2>/dev/null || true
+for lnum in 2 3 4 5 6 7; do
+    [ -b "/dev/loop$lnum" ] || mknod "/dev/loop$lnum" b 7 "$lnum" 2>/dev/null || true
+done
+ROM_LOOP=""
+if ! mount -t squashfs -o loop,ro "$RAW_ROOTFS_TMP" "$ROM_TOOLS" 2>/dev/null; then
+    for lcand in /dev/loop7 /dev/loop6 /dev/loop5 /dev/loop4 /dev/loop3 /dev/loop2; do
+        if losetup "$lcand" "$RAW_ROOTFS_TMP" 2>/dev/null && mount -t squashfs -o ro "$lcand" "$ROM_TOOLS" 2>/dev/null; then
+            ROM_LOOP="$lcand"
+            break
+        fi
+        losetup -d "$lcand" 2>/dev/null || true
+    done
+fi
+if [ ! -x "$ROM_TOOLS/usr/sbin/mke2fs" ] || [ ! -f "$ROM_TOOLS/lib/libc.so" ]; then
+    echo "[FATAL] 无法挂载内置 rootfs 工具链 ($ROM_TOOLS)" >&2
+    exit 1
+fi
+
+rom_exec() {
+    bin_rel="$1"; shift
+    "$ROM_TOOLS/lib/libc.so" --library-path "$ROM_TOOLS/lib:$ROM_TOOLS/usr/lib" "$ROM_TOOLS/$bin_rel" "$@"
+}
+
+OV_LOOP_CUR="$(awk '$2 == "/overlay" && $3 == "ext4" && $1 ~ /^\/dev\/loop[0-9]+$/ {print $1; exit}' /proc/mounts)"
+OV_LOOP_NAME="${OV_LOOP_CUR#/dev/}"
+OV_BACKING=""
+OV_OFFSET=""
+if [ -n "$OV_LOOP_NAME" ] && [ -f "/sys/class/block/$OV_LOOP_NAME/loop/backing_file" ]; then
+    OV_BACKING="$(cat "/sys/class/block/$OV_LOOP_NAME/loop/backing_file" 2>/dev/null || true)"
+    OV_OFFSET="$(cat "/sys/class/block/$OV_LOOP_NAME/loop/offset" 2>/dev/null || true)"
+fi
+
 OVERLAY_LIVE_SWAP=0
-if grep -q "^/dev/loop[0-9]* /overlay ext4 " /proc/mounts; then
+DEFER_P43_FORMAT=0
+STAGE_DATA=""
+STAGE_OV=""
+OFF=268435456
+P43_SECT="$(cat /sys/class/block/mmcblk0p43/size)"
+TAIL_SECT=$((P43_SECT - OFF / 512))
+WANT_OV_BLOCKS=$((TAIL_SECT * 512 / 4096))
+
+if [ "$OV_BACKING" = "/dev/mmcblk0p43" ] && [ "$OV_OFFSET" = "268435456" ] && \
+   grep -q "^/dev/mmcblk0p43 /data ext4 " /proc/mounts && [ -d /overlay/upper ]; then
     install_data_files "/data"
     rm -rf /overlay/upper_new
     mkdir -p /overlay/upper_new
-    stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | tar -xpf - -C /overlay/upper_new
+    stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | rom_exec bin/busybox tar -xpf - -C /overlay/upper_new
+    rm -rf "$PKG_DIR/overlay"
     ensure_open_ssh_overlay "/overlay/upper_new"
     OVERLAY_LIVE_SWAP=1
     echo "  [OK] /overlay/upper_new 预解压就绪"
 else
-    umount /data 2>/dev/null || umount -l /data 2>/dev/null || true
-    OFF=268435456
-    e2fsck -f -y /dev/mmcblk0p43 >/dev/null 2>&1 || true
-    if ! resize2fs -f /dev/mmcblk0p43 65536 >/dev/null 2>&1; then
-        mkfs.ext4 -F -q -b 4096 /dev/mmcblk0p43 65536
-    fi
-    MNT_DATA="/tmp/_mnt_data_$$"
-    mkdir -p "$MNT_DATA"
-    mount -t ext4 /dev/mmcblk0p43 "$MNT_DATA"
-    install_data_files "$MNT_DATA"
-    sync
-    umount "$MNT_DATA"
-    rmdir "$MNT_DATA"
+    STAGE_DATA="/tmp/_stage_data_$$"
+    rm -rf "$STAGE_DATA"
+    mkdir -p "$STAGE_DATA"
+    install_data_files "$STAGE_DATA"
 
-    LOOPDEV="$(losetup -f)"
-    losetup -o "$OFF" "$LOOPDEV" /dev/mmcblk0p43
-    mkfs.ext4 -F -q -b 4096 -L rootfs_data "$LOOPDEV"
-    MNT_OV="/tmp/_mnt_ov_$$"
-    mkdir -p "$MNT_OV"
-    mount -t ext4 "$LOOPDEV" "$MNT_OV"
-    mkdir -p "$MNT_OV/upper" "$MNT_OV/work"
-    ln -sfn 2 "$MNT_OV/.fs_state"
-    stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | tar -xpf - -C "$MNT_OV/upper"
-    ensure_open_ssh_overlay "$MNT_OV/upper"
-    sync
-    umount "$MNT_OV"
-    rmdir "$MNT_OV"
-    losetup -d "$LOOPDEV"
-    echo "  [OK] mmcblk0p43 (/data + /overlay) 初始化完成！"
+    STAGE_OV="/tmp/_stage_ov_$$"
+    rm -rf "$STAGE_OV"
+    mkdir -p "$STAGE_OV/upper" "$STAGE_OV/work"
+    ln -sfn 2 "$STAGE_OV/.fs_state"
+    stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | rom_exec bin/busybox tar -xpf - -C "$STAGE_OV/upper"
+    rm -rf "$PKG_DIR/overlay"
+    ensure_open_ssh_overlay "$STAGE_OV/upper"
+
+    for mp in $(awk '$1 == "/dev/mmcblk0p43" && $2 != "/" && $2 != "/overlay" {print $2}' /proc/mounts); do
+        umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+    done
+
+    DEFER_P43_FORMAT=1
+    if ! awk '$1 == "/dev/mmcblk0p43" && ($2 == "/" || $2 == "/overlay") {f=1} END {exit !f}' /proc/mounts && \
+       [ "$OV_BACKING" != "/dev/mmcblk0p43" ]; then
+        if rom_exec usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" && \
+           rom_exec usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536; then
+            rm -rf "$STAGE_DATA" "$STAGE_OV"
+            DEFER_P43_FORMAT=0
+            sync
+            echo "  [OK] 已使用内置 mke2fs 完成 mmcblk0p43 (/data 256MB + /overlay 满容量) 格式化部署！"
+        fi
+    fi
+    if [ "$DEFER_P43_FORMAT" = "1" ]; then
+        echo "  [INFO] mmcblk0p43 当前被旧固件根挂载占用，已暂存数据，将于阶段 5 原子写入"
+    fi
 fi
 
 echo ""
 echo "=== [阶段 4/5] 刷写 A/B 双槽位固件、签名基带与 qraw (DRDI Set 8) ==="
 umount /mnt/vendor/mdota 2>/dev/null || umount -l /mnt/vendor/mdota 2>/dev/null || true
 umount /mnt/vendor/mdota2 2>/dev/null || umount -l /mnt/vendor/mdota2 2>/dev/null || true
+for mp in $(awk '$1 ~ /^\/dev\/mmcblk0p(1|7|8|9|10|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|42)$/ && $2 != "/" && $2 != "/rom" && $2 != "/overlay" {print $2}' /proc/mounts); do
+    umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+done
 
 ACTIVE_ROM_DEV="$(awk '$2 == "/rom" {print $1}' /proc/mounts | head -n 1)"
 if [ -z "$ACTIVE_ROM_DEV" ]; then
@@ -587,54 +663,56 @@ flash_and_verify tee          1048576   c32c04c509bb5f601f1ec35006fb848dcbc42d82
 flash_and_verify boot         33554432  e30ed1b58fa0dd990f52f528861cb5fe878b167ea2542c381825f88a5daf8a02 /dev/mmcblk0p25 /dev/mmcblk0p38
 flash_and_verify qraw         3145728   bcb0495b56d1cb623a08cb7cff26b6ccf5010869567fbbd16000be1b1a2be239 /dev/mmcblk0p42
 
-ROOTFS_EXP_SHA="6417103f204027541870a7a8aeb683b5e699071942171deac528b55123578917"
-ROOTFS_SIZE=113483776
 DEFERRED_ROM_DEV=""
 
 for rdev in /dev/mmcblk0p26 /dev/mmcblk0p39; do
-    if [ "$rdev" = "$ACTIVE_ROM_DEV" ]; then
-        cur_rsha="$(fast_read_bytes "$rdev" "$ROOTFS_SIZE" | sha256sum | awk '{print $1}')"
-        if [ "$cur_rsha" = "$ROOTFS_EXP_SHA" ]; then
-            echo "  [SKIP] $rdev (active rootfs) SHA-256 已一致"
-        else
-            DEFERRED_ROM_DEV="$rdev"
-        fi
+    cur_rsha="$(fast_read_bytes "$rdev" "$ROOTFS_SIZE" | sha256sum | awk '{print $1}')"
+    if [ "$cur_rsha" = "$ROOTFS_EXP_SHA" ]; then
+        echo "  [SKIP] $rdev (rootfs) SHA-256 已一致"
+    elif [ "$rdev" = "$ACTIVE_ROM_DEV" ]; then
+        DEFERRED_ROM_DEV="$rdev"
     else
-        flash_and_verify rootfs "$ROOTFS_SIZE" "$ROOTFS_EXP_SHA" "$rdev"
+        printf "  [WRITE] %-14s -> %-16s ... " "rootfs" "$rdev"
+        dd if="$RAW_ROOTFS_TMP" of="$rdev" bs=1048576 conv=fsync 2>/dev/null
+        got_rsha="$(fast_read_bytes "$rdev" "$ROOTFS_SIZE" | sha256sum | awk '{print $1}')"
+        [ "$got_rsha" = "$ROOTFS_EXP_SHA" ] || { echo "FAILED!"; exit 1; }
+        echo "OK"
     fi
 done
 
 echo ""
 echo "=== [阶段 5/5] 写入引导控制分区 (misc) 并执行原子切换 ==="
+flash_and_verify misc 524288 d787764ffd29fff5dc0a6198daeab691014e43f4744fb5232dca37232170d7d4 /dev/mmcblk0p1
+rm -rf "$PKG_DIR/images" "$PKG_DIR/nvdata_patch" 2>/dev/null || true
+
 RAMROOT="/tmp/_ramroot_$$"
 mkdir -p "$RAMROOT"
-cp -f /bin/busybox "$RAMROOT/busybox"
-chmod 755 "$RAMROOT/busybox"
-USE_MUSL_RUNNER=0
-if [ -f /lib/libc.so ]; then
-    cp -f /lib/libc.so "$RAMROOT/libc.so"
-    chmod 755 "$RAMROOT/libc.so"
-    [ -f /lib/libgcc_s.so.1 ] && cp -f /lib/libgcc_s.so.1 "$RAMROOT/libgcc_s.so.1"
-    USE_MUSL_RUNNER=1
-fi
+cp -Lf "$ROM_TOOLS/bin/busybox" "$RAMROOT/busybox"
+cp -Lf "$ROM_TOOLS/usr/sbin/mke2fs" "$RAMROOT/mke2fs"
+cp -Lf "$ROM_TOOLS/lib/libc.so" "$RAMROOT/libc.so"
+chmod 755 "$RAMROOT/busybox" "$RAMROOT/mke2fs" "$RAMROOT/libc.so"
+for slib in \
+    "$ROM_TOOLS"/lib/ld-musl-*.so* \
+    "$ROM_TOOLS/lib/libgcc_s.so.1" \
+    "$ROM_TOOLS/usr/lib/libext2fs.so.2" \
+    "$ROM_TOOLS/usr/lib/libcom_err.so.0" \
+    "$ROM_TOOLS/usr/lib/libblkid.so.1" \
+    "$ROM_TOOLS/usr/lib/libuuid.so.1" \
+    "$ROM_TOOLS/usr/lib/libe2p.so.2"; do
+    [ -e "$slib" ] && cp -Lf "$slib" "$RAMROOT/$(basename "$slib")"
+done
+
+umount "$ROM_TOOLS" 2>/dev/null || umount -l "$ROM_TOOLS" 2>/dev/null || true
+[ -n "$ROM_LOOP" ] && losetup -d "$ROM_LOOP" 2>/dev/null || true
+rmdir "$ROM_TOOLS" 2>/dev/null || true
 
 ram_bb() {
-    if [ "$USE_MUSL_RUNNER" = "1" ]; then
-        "$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" "$@"
-    else
-        "$RAMROOT/busybox" "$@"
-    fi
+    "$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" "$@"
 }
 
-RAW_ROOTFS_TMP=""
-if [ -n "$DEFERRED_ROM_DEV" ]; then
-    RAW_ROOTFS_TMP="/tmp/_open_rootfs_$$.raw"
-    stream_gz "$PKG_DIR/images/rootfs.img.gz" > "$RAW_ROOTFS_TMP"
-    got_tmp_sha="$(ram_bb sha256sum "$RAW_ROOTFS_TMP" | ram_bb awk '{print $1}')"
-    [ "$got_tmp_sha" = "$ROOTFS_EXP_SHA" ] || { echo "[FATAL] rootfs SHA-256 异常: $got_tmp_sha" >&2; exit 1; }
-fi
-
-flash_and_verify misc 524288 d787764ffd29fff5dc0a6198daeab691014e43f4744fb5232dca37232170d7d4 /dev/mmcblk0p1
+ram_mke2fs() {
+    "$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/mke2fs" "$@"
+}
 
 if [ "$OVERLAY_LIVE_SWAP" = "1" ]; then
     ram_bb rm -rf /overlay/upper_old
@@ -643,16 +721,27 @@ if [ "$OVERLAY_LIVE_SWAP" = "1" ]; then
     ram_bb rm -rf /overlay/upper_old /overlay/work
     ram_bb mkdir -p /overlay/work
     ram_bb ln -sfn 2 /overlay/.fs_state
+elif [ "$DEFER_P43_FORMAT" = "1" ]; then
+    echo "  -> 正在原子写入 /dev/mmcblk0p43 (/data + /overlay) ..."
+    ram_bb umount /data 2>/dev/null || ram_bb umount -l /data 2>/dev/null || true
+    ram_bb mount -o remount,ro /overlay 2>/dev/null || true
+    if ! ram_mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null; then
+        ram_bb umount /overlay 2>/dev/null || ram_bb umount -l /overlay 2>/dev/null || true
+        [ -n "$OV_LOOP_CUR" ] && ram_bb losetup -d "$OV_LOOP_CUR" 2>/dev/null || true
+        ram_mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS"
+    fi
+    ram_mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536
+    ram_bb rm -rf "$STAGE_DATA" "$STAGE_OV"
 fi
 
 if [ -n "$DEFERRED_ROM_DEV" ]; then
     ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null
-    ram_bb rm -f "$RAW_ROOTFS_TMP"
 fi
+ram_bb rm -f "$RAW_ROOTFS_TMP"
 
 ram_bb sync
 echo "[SUCCESS] 原版 OpenWrt 23.05.5 满血版 (作者 ID: macyoe) 刷入全部完成！"
 if [ "$NO_REBOOT" != "1" ]; then
-    ram_bb sleep 3
+    ram_bb sleep 2
     ram_bb reboot -f
 fi
