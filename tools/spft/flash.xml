@@ -4,7 +4,7 @@
     <project>evb6990_cpe_mt7990_emmc</project>
     <dagent>DA_BR.bin</dagent>
     <scatter>../MT6990_AirOS_scatter.xml</scatter>
-    <contact>macyoe (QQ群: 1137666723)</contact>
-    <build_time>2026-11-26 20:45:00</build_time>
-    <build_version>AirOS_OpenSource_v1.0.0_2CC_4CC_macyoe</build_version>
+    <contact>macyoe_QQ_1137666723</contact>
+    <build_time>2026-11-27 21:30:00</build_time>
+    <build_version>AirOS_OpenSource_v1.0.1_2CC_4CC_macyoe</build_version>
 </flash-mode>

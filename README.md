@@ -20,7 +20,8 @@
 
 不论是**纯日版软银原厂未改机**还是**变砖救砖**（`Sercomm A901` / `DASAN A775` 通刷），只需准备一根 **USB-A 双公头数据线（公对公刷机线）**，即可使用联发科官方 **SP Flash Tool V6** 一步刷入双槽位完整系统（硬件级保护原机唯一 `IMEI / 5G 射频校准 / MAC` 不被覆盖）：
 
-1. **一行命令解压生成标准 SP 线刷目录 `air6-open/SP_Flash_Package/`**：
+1. **双击一键生成纯英文路径 SP 线刷目录（防中文路径报错）**：
+   - **Windows 双击即生成（最省心）**：下载或克隆仓库后，直接双击 **`一键生成SP线刷包_Windows双击运行.bat`**！会自动将标准线刷包解压至纯英文磁盘根目录（如 **`C:\Air6_SP_Flash\`** 或 **`D:\Air6_SP_Flash\`**），自动完成全部 20 个分区镜像 SHA-256 校验并弹窗定位 `flash.xml`！
    - **Windows PowerShell**：
      ```powershell
      git clone --depth=1 https://gitee.com/macyuo/air6-open.git; if ($?) { python air6-open/unpack_sp_flash.py }
@@ -30,7 +31,7 @@
      git clone --depth=1 https://gitee.com/macyuo/air6-open.git && python air6-open/unpack_sp_flash.py
      ```
 2. **加载并一步刷入**：
-   - 打开 **SP Flash Tool V6 (`flash_tool.exe`)** -> 在第一行 `Download-XML` 选择 `SP_Flash_Package/download_agent/flash.xml`；
+   - 打开 **SP Flash Tool V6.2420 及以上版本 (`flash_tool.exe`)**（若用旧版 V6 提示 `LIB DA not match`，在 `Option -> Option -> General` 取消勾选 `Check LIB DA match` 与 `Storage Life Cycle Check` 即可）-> 在第一行 `Download-XML` 选择生成的纯英文路径 `C:\Air6_SP_Flash\download_agent\flash.xml`；
    - 确认模式为默认的 **`Download Only`**（**严禁选 `Format All`！**）-> 点击左上角 **`Download`**；
    - **同时拔掉 Air6 的 12V 电源线与 USB-A 线静置 5 秒断残电 -> 将 USB-A 双公头数据线插在机身背面 `USB-A` 接口与电脑之间 -> 用卡针顶住底部 `RESET` 小孔不松手并插上 12V 电源，3 秒后松开**，进度条走完弹出绿色对勾 `√` 即一步完成！
 

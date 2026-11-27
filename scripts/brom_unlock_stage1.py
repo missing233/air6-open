@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
 """
 SoftBank Air6 (MediaTek T830 / MT6990) — Stage-1 BROM 硬件引导刷写工具
 

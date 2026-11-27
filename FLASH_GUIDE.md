@@ -46,12 +46,15 @@ flowchart TD
 1. **安装联发科官方串口驱动（Windows 仅首次需要）**：
    - 下载并安装 **MTK USB VCOM Driver**（支持识别 `MediaTek USB Port VID_0E8D&PID_0003`；使用官方 SP Flash Tool **不需要**安装 UsbDk）。
 2. **准备联发科官方刷机工具 `SP Flash Tool V6`**：
-   - 请务必使用 **SP Flash Tool V6 版本**（如 `SP_Flash_Tool_V6.2228` ~ `V6.2404` Win64 版，主程序为 `flash_tool.exe`；MT6990/T830 为新一代 XML 架构芯片，老旧 V5 版本不支持 `flash.xml`）。
-3. **生成 SP 线刷包目录**：
-   - 打开 Windows PowerShell 或 CMD 运行以下命令，5 秒钟即可自动校验并解压生成 `air6-open\SP_Flash_Package\` 线刷包目录（群文件亦提供打好包的独立压缩包）：
+   - 请务必使用 **`SP Flash Tool V6.2420` 及以上版本**（如 `SP_Flash_Tool_V6.2424` ~ `V6.2448` Win64 版，主程序为 `flash_tool.exe`；老旧 V5 版本不支持 `flash.xml`）。
+   - **兼容旧版 V6 提示**：若你手头是较早的 `V6.22xx ~ V6.2404` 提示 `LIB DA not match`，只需点击顶部菜单 **`Option -> Option -> General`**，**取消勾选 `Check LIB DA match` 与 `Storage Life Cycle Check`** 即可正常刷入！
+3. **一键生成纯英文路径 SP 线刷包目录（防中文路径报错）**：
+   - **Windows 最简方式**：直接双击仓库内的 **`一键生成SP线刷包_Windows双击运行.bat`**！脚本会自动将线刷包解压至纯英文磁盘根目录（如 **`C:\Air6_SP_Flash\`** 或 **`D:\Air6_SP_Flash\`**，彻底规避把包放「桌面/中文目录」导致的官方工具报错），自动校验全部 20 个镜像完整性并弹窗定位到 `flash.xml`！
+   - 或在命令行运行：
      ```powershell
      git clone --depth=1 https://gitee.com/macyuo/air6-open.git; if ($?) { python air6-open/unpack_sp_flash.py }
      ```
+   - *注意：若使用群文件的独立 SP 压缩包，也请务必解压到 `C:\Air6_SP_Flash` 等**纯英文无空格路径**下，切勿放在中文目录！*
 
 ---
 
@@ -136,8 +139,10 @@ flowchart TD
 - **检查是否彻底断残电**：必须把 **12V 电源线和背面 USB-A 线同时拔下等 5 秒**，再插 USB-A -> 按住底部 `RESET` -> 插电源！失败重试时若没拔 USB-A 线只拔电源，5V 倒灌会导致进不去 BROM 模式。
 - **检查数据线与驱动**：打开 Windows「设备管理器 -> 端口 (COM 和 LPT)」，顶住 `RESET` 插电瞬间应出现 `MediaTek USB Port (COMx)`。若无反应，请确认使用的是带数据线的 **USB-A 双公头线** 并已安装 MTK VCOM 驱动。
 
-### 2. SP Flash Tool 提示不支持 XML 或找不到 Scatter？
-说明你打开的是旧版 **SP Flash Tool V5**。请换用 **SP Flash Tool V6**（第一行显示 `Download-XML`），加载 `download_agent/flash.xml` 即可。
+### 2. SP Flash Tool 报错排查（`PMT changed` / `Load xml failed` / `LIB DA not match`）
+- **提示 `Load xml failed` / `Open DA file failed` / `Scatter invalid`**：这是因为把线刷包放在了含**中文或空格**的路径（如 `桌面\新建文件夹`）或误用了旧版 **V5** 工具。请双击 `一键生成SP线刷包_Windows双击运行.bat` 自动生成到纯英文目录（如 `C:\Air6_SP_Flash\download_agent\flash.xml`），并使用 **SP Flash Tool V6** 打开。
+- **提示 `LIB DA not match`**：请升级至 **`SP Flash Tool V6.2420+`**，或在顶部菜单 **`Option -> Option -> General`** 中取消勾选 **`Check LIB DA match`** 与 **`Storage Life Cycle Check`**。
+- **提示 `PMT changed for the ROM`**：请执行 `git pull` 拉取最新仓库并重新运行 `unpack_sp_flash.py`（最新版已将 `user_data` 设为官方原生 `NEEDRESIZE` 模式，在 `Download Only` 模式下 100% 免格式化直刷通过）。
 
 ### 3. 刷完开机后一定要拔掉 USB-A 双公头线吗？
 是的！刷完弹出绿色对勾后请**先拔掉背面 USB-A 线**再重插电源正常启动，避免电脑 USB 供电影响路由器冷启动复位。
