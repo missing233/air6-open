@@ -443,6 +443,52 @@ EOF_DBINIT
     chmod 755 "$ov_dir/etc/init.d/dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/S19dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/K50dropbear"
+
+    # Ensure native :50051 Modem WebUI (wind-server) starts reliably after atcid (:17171) & stays alive
+    mkdir -p "$ov_dir/usr/libexec" "$ov_dir/www/wind"
+    cat > "$ov_dir/etc/config/air6_wind" <<'EOF_AWIND'
+config wind 'main'
+	option enabled '1'
+	option config '/etc/config/wind.json'
+EOF_AWIND
+    chmod 644 "$ov_dir/etc/config/air6_wind"
+    cat > "$ov_dir/usr/libexec/air6-wind-start" <<'EOF_WSTART'
+#!/bin/sh
+i=0
+while [ "$i" -lt 45 ]; do
+	if pidof atcid >/dev/null 2>&1 && netstat -lnt 2>/dev/null | grep -q ':17171 '; then
+		break
+	fi
+	sleep 1
+	i=$((i + 1))
+done
+mkdir -p /etc/wind
+exec /usr/bin/wind-server -c "${1:-/etc/config/wind.json}" -dir /etc/wind
+EOF_WSTART
+    chmod 755 "$ov_dir/usr/libexec/air6-wind-start"
+    cat > "$ov_dir/etc/init.d/wind" <<'EOF_WINIT'
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=1
+start_service() {
+	mkdir -p /etc/wind
+	procd_open_instance
+	procd_set_param command /usr/libexec/air6-wind-start /etc/config/wind.json
+	procd_set_param respawn 3600 3 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+EOF_WINIT
+    chmod 755 "$ov_dir/etc/init.d/wind"
+    rm -f "$ov_dir/etc/rc.d/S95wind" "$ov_dir/etc/rc.d/K10wind"
+    ln -sfn ../init.d/wind "$ov_dir/etc/rc.d/S99wind"
+    ln -sfn ../init.d/wind "$ov_dir/etc/rc.d/K10wind"
+    cat > "$ov_dir/www/wind/index.html" <<'EOF_WHTML'
+<!doctype html><html><head><meta charset="utf-8"><script>location.replace(location.protocol+"//"+location.hostname+":50051/");</script></head><body></body></html>
+EOF_WHTML
+    chmod 644 "$ov_dir/www/wind/index.html"
 }
 
 OVERLAY_LIVE_SWAP=0
