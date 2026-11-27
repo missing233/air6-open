@@ -12,11 +12,30 @@
 > - **硬件全频段与多载波满血零阉割**：完整解锁硬件可支持的 **5G NR 全 `8` 频段（`n1 / n3 / n8 / n28 / n41 [2496–2690 MHz + PA100] / n77 / n78 / n79`）** 与 **4G LTE 全 `6` 频段（`B1 / B3 / B8 / B28 / B41 / B42`）**，搭载 **`CA-232 + MML1`** 双基带（`V86.P56` + `V109.P23`）引擎支持 **5G SA `2CC~4CC` 双向多载波聚合**（含 `n41C`、`n78C`、`n28+n41`、`n1+n78`、`n3+n78`、`n28+n78`、`n8+n41`、`n8+n78`、`n41+n79` 等），以及国内四网及全球卡即插即用、Wi-Fi 7 MLO、VoNR/VoLTE 语音通话、长短信收发与 Mihomo 分流管理。
 > - **永久免费共享**：严禁任何二道贩子盗用、改名或收费倒卖！若您在闲鱼/淘宝付费购买，请立即申请退款并举报卖家！
 
-📖 **完整图文级 `USB-A` SP Flash Tool 顶 `RESET` 线刷教程请查看：[FLASH_GUIDE.md](./FLASH_GUIDE.md)**
+🤖 **【官方首选 · 零门槛 0 报错】WorkBuddy (`DS 4.1`) AI 全自动傻瓜刷机保姆级教程：[AI_FLASH_GUIDE.md](./AI_FLASH_GUIDE.md)**
+📖 **手动 `USB-A` SP Flash Tool V6 顶 `RESET` 线刷图文教程：[FLASH_GUIDE.md](./FLASH_GUIDE.md)**
 
 ---
 
-## 一、方式一（最推荐）：SP Flash Tool V6 官方工具 `USB-A` 一步线刷
+## 一、方式一（官方最推荐 · 小白零门槛）：下载 WorkBuddy 使用 `DS 4.1` 全自动 AI 代刷
+
+无需懂命令行、无需手动配 Python/SSH 环境、不怕电脑中文路径或第三方精简固件报错！本仓库已内置专用 AI 刷机安全规范 [`AGENTS.md`](./AGENTS.md)，让 **`DS 4.1`** 自动帮你检测电脑环境、识别任意路由器网段、备份原机唯一 `IMEI/校准` 至电脑并刷入双槽位满血系统：
+
+1. **下载安装 WorkBuddy 并新建纯英文工作目录**：
+   - 访问官网 **[https://www.codebuddy.cn/work/](https://www.codebuddy.cn/work/)**（备用 `https://www.workbuddy.cn/`）下载安装 **WorkBuddy**（Windows / macOS 均免费支持），微信/QQ 扫码登录并允许本地命令执行权限。
+   - 在电脑磁盘根目录新建一个**纯英文无空格文件夹**（如 **`C:\Air6_Work`** 或 **`D:\Air6_Work`**，**切勿建在「桌面」或中文目录**），在 WorkBuddy 中打开该文件夹作为工作空间。
+2. **切换模型为 `DS 4.1` 并粘贴一键刷机口令**：
+   - 在输入框模型菜单中选择 **`DS 4.1`**（DeepSeek 4.1，Agent 模式），保持电脑连着外网，直接复制粘贴以下口令发送（*原厂未改机/救砖口令与详细要求请看 **[AI_FLASH_GUIDE.md](./AI_FLASH_GUIDE.md)***）：
+   ```text
+   请帮我全自动给 SoftBank Air6 刷入 AirOS 满血开源版固件（作者 macyoe）：
+   1. 现在我电脑连着外网，请先检查并配好 git、Python 3 和 OpenSSH 环境，然后在当前纯英文目录执行：git clone --depth=1 https://gitee.com/macyuo/air6-open.git
+   2. 克隆完成后，请先完整阅读 air6-open/AGENTS.md，严格遵守保护本机 IMEI/nvdata/nvcfg/nvram 的安全红线并校验 41 个镜像 SHA-256。
+   3. 准备好后提示我断开电脑 Wi-Fi、用网线连接 Air6 背面黄色 LAN 口（或用 USB-A 双公头线连背面白色 USB-A 口）；等我回复【已连好】后执行 python flash.py -y 完成本机备份、双槽位刷入及重启验收！
+   ```
+
+---
+
+## 二、方式二（原厂未改机 / 救砖手动线刷）：SP Flash Tool V6 `USB-A` 一步线刷
 
 不论是**纯日版软银原厂未改机**还是**变砖救砖**（`Sercomm A901` / `DASAN A775` 通刷），只需准备一根 **USB-A 双公头数据线（公对公刷机线）**，即可使用联发科官方 **SP Flash Tool V6** 一步刷入双槽位完整系统（硬件级保护原机唯一 `IMEI / 5G 射频校准 / MAC` 不被覆盖）：
 
@@ -37,7 +56,7 @@
 
 ---
 
-## 二、方式二：已刷 AirOS Pro / QWRT / OpenWrt 机器 —— 双击脚本一键全自动通刷
+## 三、方式三（已改机手动直刷）：AirOS Pro / QWRT / OpenWrt 双击脚本一键通刷
 
 不论机器当前运行的是 **AirOS Pro（含旧版未开 SSH 机型）**、**QWRT** 还是 **OpenWrt**，**全机型零拦截无差别放行**！插背面 LAN 网线（或插背面 USB-A 数据线走 ADB 通道）即可一键自动备份原机唯一校准至电脑 `device_backups/` 并刷入双槽位满血开源系统（刷后 SSH `:22` 免密默认开启）：
 
@@ -54,7 +73,7 @@
 
 ---
 
-## 三、刷后默认后台与全开放端口一览
+## 四、刷后默认后台与全开放端口一览
 
 | 服务 / 入口 | 默认地址 / 端口 | 默认账号密码 |
 | :--- | :--- | :--- |
@@ -69,7 +88,9 @@
 
 ---
 
-## 四、仓库目录结构说明
+## 五、仓库目录结构说明
+
+- [`AI_FLASH_GUIDE.md`](./AI_FLASH_GUIDE.md) / [`AGENTS.md`](./AGENTS.md)：WorkBuddy (`DS 4.1`) 全自动 AI 刷机详细教程与 AI 硬件安全执行规范
 
 - [`src/webui/`](./src/webui/)：AirOS 前端控制台完整源码（Next.js + React + TypeScript + Tailwind CSS）
 - [`src/backend/`](./src/backend/)：路由器端明文 Lua CGI 后端（`air6-api.lua`）、VoNR 实时音频流守护进程与 5G NR 全频段启动/巡检脚本（`start.sh`、`air6-netwatch.sh`）
