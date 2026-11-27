@@ -137,7 +137,8 @@ install_data_files() {
 
 ensure_open_ssh_overlay() {
     ov_dir="$1"
-    mkdir -p "$ov_dir/etc/config" "$ov_dir/etc/rc.d" "$ov_dir/etc/modules.d"
+    mkdir -p "$ov_dir/etc/config" "$ov_dir/etc/rc.d" "$ov_dir/etc/modules.d" \
+             "$ov_dir/www/wind" "$ov_dir/www/luci-static/resources/view/wind"
     [ -f "$ov_dir/etc/modules.d/70-hw_nat" ] || echo hw_nat > "$ov_dir/etc/modules.d/70-hw_nat"
     cat > "$ov_dir/etc/config/dropbear" <<'EOF'
 config dropbear
@@ -150,6 +151,32 @@ EOF
     [ -f "$ov_dir/etc/init.d/dropbear" ] && chmod 755 "$ov_dir/etc/init.d/dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/S19dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/K50dropbear"
+
+    # Fix LuCI "Modem" menu & /wind/ entry so it opens AirOS 5G Modem Console cleanly (no 404)
+    cat > "$ov_dir/www/luci-static/resources/view/wind/index.js" <<'EOF_LUCI_MODEM'
+'use strict';
+'require view';
+return view.extend({
+	render: function() {
+		var url = window.location.protocol + '//' + window.location.hostname + '/';
+		window.location.replace(url);
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, '正在打开 5G Modem 控制台...'),
+			E('p', {}, E('a', { 'href': url }, '点击此处进入 5G Modem 控制台'))
+		]);
+	},
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});
+EOF_LUCI_MODEM
+    cp -f "$ov_dir/www/luci-static/resources/view/wind/index.js" "$ov_dir/www/luci-static/resources/view/wind/embedded-20261025.js"
+    cat > "$ov_dir/www/wind/index.html" <<'EOF_WIND_HTML'
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><script>location.replace("/");</script></head><body></body></html>
+EOF_WIND_HTML
+    chmod 644 "$ov_dir/www/luci-static/resources/view/wind/index.js" \
+              "$ov_dir/www/luci-static/resources/view/wind/embedded-20261025.js" \
+              "$ov_dir/www/wind/index.html"
 }
 
 OVERLAY_LIVE_SWAP=0
