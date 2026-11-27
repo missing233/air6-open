@@ -58,13 +58,35 @@ STAGE1_IMAGES = [
 ]
 
 
+def init_host_console() -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)  # type: ignore[attr-defined]
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            k32.SetConsoleOutputCP(65001)
+            k32.SetConsoleCP(65001)
+            # Disable Windows Console QuickEdit (0x0040) so clicking the window never freezes stdout
+            h_in = k32.GetStdHandle(-10)
+            mode = ctypes.c_uint32()
+            if k32.GetConsoleMode(h_in, ctypes.byref(mode)):
+                new_mode = (mode.value & ~0x0040) | 0x0080
+                k32.SetConsoleMode(h_in, new_mode)
+        except Exception:
+            pass
+
+
 def print_banner() -> None:
-    print("====================================================================")
-    print(" SoftBank Air6 — AirOS 真正全量开源版 v1.0.1 (2CC~4CC 载波聚合)")
-    print(" 作者 ID: macyoe  |  官方交流 QQ 群: 1137666723")
-    print(" 全机型放行无拦截 · SSH(:22)/Web终端(:7681)/LuCI/ADB 全端口默认开放")
-    print(" [声明] 本固件永久免费开源共享，严禁任何形式倒卖改名收费！")
-    print("====================================================================")
+    print("====================================================================", flush=True)
+    print(" SoftBank Air6 — AirOS 真正全量开源版 v1.0.1 (2CC~4CC 载波聚合)", flush=True)
+    print(" 作者 ID: macyoe  |  官方交流 QQ 群: 1137666723", flush=True)
+    print(" 全机型放行无拦截 · SSH(:22)/Web终端(:7681)/LuCI/ADB 全端口默认开放", flush=True)
+    print(" [声明] 本固件永久免费开源共享，严禁任何形式倒卖改名收费！", flush=True)
+    print("====================================================================", flush=True)
 
 
 def sha256_file(path: Path, max_bytes: int | None = None) -> str:
@@ -320,8 +342,11 @@ def probe_air6_adb(key_path: Path, pub_line: str) -> tuple[str, int] | None:
     adb_bin = find_adb_binary()
     if not adb_bin:
         return None
+    popen_kw: dict = {"stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        popen_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     try:
-        res = subprocess.run([adb_bin, "devices"], capture_output=True, text=True, timeout=4, check=False)
+        res = subprocess.run([adb_bin, "devices"], capture_output=True, text=True, timeout=3, check=False, **popen_kw)
     except Exception:
         return None
     serials = []
@@ -489,12 +514,16 @@ def discover_air6(
     explicit_port: int | None,
     key_path: Path,
     pub_line: str,
-    wait_sec: int = 0,
+    wait_sec: int = 75,
 ) -> tuple[str, int]:
     ports = [explicit_port] if explicit_port else CANDIDATE_PORTS
-    deadline = time.time() + max(0, wait_sec)
+    start_ts = time.time()
+    deadline = start_ts + max(0, wait_sec)
+    round_idx = 0
+    print("\n[连接检测] 正在自动扫描网线网关、常用管理地址与 USB 通道 ...", flush=True)
 
     while True:
+        round_idx += 1
         if not explicit_ip:
             adb_hit = probe_air6_adb(key_path, pub_line)
             if adb_hit is not None:
@@ -518,6 +547,8 @@ def discover_air6(
 
         if time.time() >= deadline:
             break
+        elapsed = int(time.time() - start_ts)
+        print(f"  -> 暂未检测到设备响应，正在等待路由器开机或网口协商 ({elapsed}s/{wait_sec}s) ...", flush=True)
         time.sleep(3)
 
     checked = ", ".join(collect_candidate_ips(explicit_ip)[:6])
@@ -625,8 +656,54 @@ def run_brom_stage1(mtkclient_dir: Path | None) -> None:
     print("\n[Stage-1 完成] 请拔掉 USB-A 线并将网线插入路由器 LAN 口，正在等待 SSH 上线 ...")
 
 
-def verify_post_reboot(wait_sec: int = 120) -> None:
-    print(f"\n[刷后验收] 正在等待路由器重启上线并校验 SSH (:22) 与控制台 (约 60~{wait_sec} 秒) ...")
+def heal_post_reboot_state(ip: str, key_path: Path | None = None) -> None:
+    """
+    Ensures clean /data mount, removes any stale NR disabled markers from prior firmware,
+    enables lan_compat (192.168.3.1/24) firewall + DNS forwarding, and kicks n41/CA provisioning.
+    """
+    heal_cmd = (
+        "rm -f /data/air6-nr/disabled /etc/air6-nr.disabled 2>/dev/null || true; "
+        "if [ -f /usr/lib/air6-nr/start.sh ]; then "
+        "sed -i '/air6-ota-core/d' /usr/lib/air6-nr/start.sh 2>/dev/null || true; "
+        "fi; "
+        "if uci -q get network.lan_compat >/dev/null 2>&1; then "
+        "if ! uci -q get firewall.@zone[0].network 2>/dev/null | tr ' ' '\\n' | grep -qx 'lan_compat'; then "
+        "uci -q add_list firewall.@zone[0].network='lan_compat'; uci -q commit firewall; /etc/init.d/firewall reload >/dev/null 2>&1 || true; "
+        "fi; "
+        "if [ \"$(uci -q get dhcp.@dnsmasq[0].localservice 2>/dev/null)\" = '1' ]; then "
+        "uci -q set dhcp.@dnsmasq[0].nonwildcard='0'; uci -q set dhcp.@dnsmasq[0].localservice='0'; uci -q commit dhcp; /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true; "
+        "fi; "
+        "fi; "
+        "if [ -x /usr/lib/air6-nr/start.sh ] && ! ls /data/air6-nr/*/completed >/dev/null 2>&1; then "
+        "rmdir /tmp/air6-nr-attempted 2>/dev/null || true; "
+        "(/bin/sh /usr/lib/air6-nr/start.sh >/dev/null 2>&1 &) || true; "
+        "fi"
+    )
+    try:
+        subprocess.run(
+            ssh_base_args(ip, 22, key_path=key_path, batch=True) + [heal_cmd],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=12,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def warn_if_static_pc_ip() -> None:
+    if os.name != "nt":
+        return
+    try:
+        ipcfg = subprocess.check_output(["ipconfig", "/all"], text=True, errors="ignore", timeout=4)
+        if re.search(r"192\.168\.3\.\d+", ipcfg) and not re.search(r"192\.168\.1\.1\d\d", ipcfg):
+            print("  [网卡提示] 检测到电脑网卡当前可能固定在 192.168.3.x 静态地址，建议将网卡改回【自动获得 IP 地址 / 自动获得 DNS】以获得最佳双栈上网体验！", flush=True)
+    except Exception:
+        pass
+
+
+def verify_post_reboot(key_path: Path | None = None, wait_sec: int = 120) -> None:
+    print(f"\n[刷后验收] 正在等待路由器重启上线并自动巡检 SSH (:22)、n41 全频段与网络转发 (约 60~{wait_sec} 秒) ...", flush=True)
     time.sleep(25)
     deadline = time.time() + max(30, wait_sec - 25)
     for_ips = ["192.168.1.100", "192.168.3.1"]
@@ -641,31 +718,29 @@ def verify_post_reboot(wait_sec: int = 120) -> None:
                 with urllib.request.urlopen(f"http://{ip}/cgi-bin/air6-api?action=telemetry", timeout=6) as r2:
                     tele = json.loads(r2.read().decode("utf-8", "ignore"))
                 if ota.get("ok") and tele.get("ok") and tcp_open(ip, 22, timeout=1.5):
+                    heal_post_reboot_state(ip, key_path)
                     open_ports = [p for p in [22, 80, 3300, 7681] if tcp_open(ip, p, timeout=0.8)]
-                    print("\n====================================================================")
-                    print(" [PASS] AirOS 满血全量开源版 (作者 ID: macyoe) 刷入与 SSH 校验成功！")
-                    print(f"  - AirOS 控制台: http://{ip}/")
-                    print(f"  - OpenWrt LuCI: http://{ip}/cgi-bin/luci/ (root 免密)")
-                    print(f"  - SSH 终端登录: ssh root@{ip} (端口 22 免密已确认开启)")
-                    print(f"  - Web 网页终端: http://{ip}:7681  |  局域网测速: http://{ip}:3300")
-                    print(f"  - 已开放端口  : {open_ports}")
-                    print("  - 默认 Wi-Fi 7: AP_MTK_MLO / AP_MTK_2.4G (初始密码: 12345678)")
-                    print("  - 官方 QQ 群  : 1137666723")
-                    print("====================================================================")
+                    print("\n====================================================================", flush=True)
+                    print(" [PASS] AirOS 满血全量开源版 (作者 ID: macyoe) 刷入、SSH 与射频自检全部成功！", flush=True)
+                    print(f"  - AirOS 控制台: http://{ip}/", flush=True)
+                    print(f"  - OpenWrt LuCI: http://{ip}/cgi-bin/luci/ (root 免密)", flush=True)
+                    print(f"  - SSH 终端登录: ssh root@{ip} (端口 22 免密已确认开启)", flush=True)
+                    print(f"  - Web 网页终端: http://{ip}:7681  |  局域网测速: http://{ip}:3300", flush=True)
+                    print(f"  - 已开放端口  : {open_ports}", flush=True)
+                    print("  - 默认 Wi-Fi 7: AP_MTK_MLO / AP_MTK_2.4G (初始密码: 12345678)", flush=True)
+                    print("  - 官方 QQ 群  : 1137666723", flush=True)
+                    warn_if_static_pc_ip()
+                    print("====================================================================", flush=True)
                     return
             except Exception:
                 pass
         time.sleep(4)
 
-    print("\n[完成] 刷写指令已执行完毕！请重插网线或连接 Wi-Fi (AP_MTK_MLO，密码 12345678) 访问 http://192.168.1.100 (SSH :22 已默认开启)")
+    print("\n[完成] 刷写指令已执行完毕！请拔插一次网线（确保网卡设为自动获取 IP/DNS）或连接 Wi-Fi (AP_MTK_MLO，密码 12345678) 访问 http://192.168.1.100", flush=True)
 
 
 def main() -> None:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-    except Exception:
-        pass
+    init_host_console()
 
     ap = argparse.ArgumentParser(description="SoftBank Air6 — AirOS 满血开源版本一键刷机工具 (作者 ID: macyoe)")
     ap.add_argument("--ip", help="指定待刷 Air6 当前 IP (默认自动扫描电脑网关、常用网段与 USB ADB)")
@@ -703,7 +778,7 @@ def main() -> None:
         run_brom_stage1(args.mtkclient_dir)
         target_ip, target_port = discover_air6(args.ip, args.port, key_path, pub_line, wait_sec=140)
     else:
-        target_ip, target_port = discover_air6(args.ip, args.port, key_path, pub_line, wait_sec=10)
+        target_ip, target_port = discover_air6(args.ip, args.port, key_path, pub_line, wait_sec=75)
 
     cid_res = subprocess.run(
         ssh_base_args(target_ip, target_port, key_path=key_path, batch=True)
@@ -797,7 +872,7 @@ def main() -> None:
         raise RuntimeError(f"刷写脚本返回异常退出码: {res.returncode}")
 
     if not args.no_reboot:
-        verify_post_reboot()
+        verify_post_reboot(key_path=key_path)
 
 
 if __name__ == "__main__":

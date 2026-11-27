@@ -16,7 +16,7 @@ once=/tmp/air6-nr-attempted
 mkdir "$worker" 2>/dev/null || exit 0
 trap 'rmdir "$worker" 2>/dev/null' EXIT
 mkdir -p "$state" || exit 1
-[ -f /var/run/.air6_owner_ok ] || { [ -x /usr/libexec/air6-ota-core ] && /usr/libexec/air6-ota-core verify-hw >/dev/null 2>&1 || true; }
+rm -f "$state/disabled" /etc/air6-nr.disabled 2>/dev/null || true
 [ -f "$state/boot.log" ] && [ "$(wc -c <"$state/boot.log" 2>/dev/null || echo 0)" -gt 262144 ] && mv -f "$state/boot.log" "$state/boot.log.1"
     exec >>"$state/boot.log" 2>&1
 

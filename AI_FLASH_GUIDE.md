@@ -62,10 +62,10 @@ flowchart LR
 
 ```text
 请帮我全自动给 SoftBank Air6 刷入 AirOS 满血开源版固件（作者 macyoe）：
-1. 现在我电脑连着外网，请先检查我电脑有没有安装 git、Python 3 和 OpenSSH（缺什么请直接帮我自动装好），然后在当前纯英文目录克隆仓库：git clone --depth=1 https://gitee.com/macyuo/air6-open.git
-2. 克隆完成后，请先完整阅读仓库根目录下的 AGENTS.md 和 FLASH_GUIDE.md，严格遵守里面保护本机 IMEI/nvdata/nvcfg/nvram 的安全红线，并运行校验确认 41 个镜像文件 SHA-256 完整。
+1. 现在我电脑连着外网，请先检查我电脑有没有安装 git、Python 3 和 OpenSSH（缺什么请直接帮我自动装好），然后在当前纯英文目录拉取/同步最新仓库（若已存在则 fetch + reset --hard FETCH_HEAD，切勿用 git pull）：if (!(Test-Path air6-open\.git)) { git clone --depth=1 https://gitee.com/macyuo/air6-open.git }; git -C air6-open fetch --depth=1 origin master; git -C air6-open reset --hard FETCH_HEAD
+2. 同步完成后，请先完整阅读仓库根目录下的 AGENTS.md 和 FLASH_GUIDE.md，严格遵守里面保护本机 IMEI/nvdata/nvcfg/nvram 的安全红线，并确认 41 个镜像文件 SHA-256 完整。
 3. 准备好之后提示我：“现在请断开电脑 Wi-Fi，用网线连接 Air6 背面黄色 LAN 口（或用 USB-A 双公头线连背面白色 USB-A 口），连好后回复我【已连好】”。
-4. 等我回复已连好后，请你在仓库目录执行 python flash.py -y，自动识别路由器地址、将本机唯一 IMEI/射频校准备份到电脑 device_backups/ 目录、完成双槽位原子刷写，并在重启后帮我刷新网卡 IP，确认 http://192.168.1.100/ 和 SSH 22 端口连通后告诉我备份位置与登录信息！
+4. 等我回复已连好后，请你在仓库目录执行 python -u flash.py -y，自动识别路由器地址、将本机唯一 IMEI/射频校准备份到电脑 device_backups/ 目录、完成双槽位原子刷写，并在重启后确保我电脑网卡恢复 DHCP 自动获取 IP/DNS，确认 http://192.168.1.100/、SSH 22 端口与 5G n41 全频段连通后告诉我备份位置与登录信息！
 ```
 
 ---

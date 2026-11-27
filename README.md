@@ -62,13 +62,13 @@
 
 - **Windows 傻瓜双击运行（最省心）**：
   克隆或下载解压仓库后，直接双击运行根目录下的 **`一键刷入AirOS开源版_Windows双击运行.bat`** 按回车即可！
-- **Windows PowerShell 一行命令**：
+- **Windows PowerShell 一行全自动命令（支持首次安装与重复更新重跑）**：
   ```powershell
-  git clone --depth=1 https://gitee.com/macyuo/air6-open.git; if ($?) { python air6-open/flash.py -y }
+  if (!(Test-Path air6-open\.git)) { git clone --depth=1 https://gitee.com/macyuo/air6-open.git }; git -C air6-open fetch --depth=1 origin master; git -C air6-open reset --hard FETCH_HEAD; python -u air6-open/flash.py -y
   ```
-- **macOS / Linux（双击 `一键刷入AirOS开源版_Mac双击运行.command` 或终端执行）**：
+- **macOS / Linux（终端一行全自动命令）**：
   ```bash
-  git clone --depth=1 https://gitee.com/macyuo/air6-open.git && python3 air6-open/flash.py -y
+  [ -d air6-open/.git ] || git clone --depth=1 https://gitee.com/macyuo/air6-open.git; git -C air6-open fetch --depth=1 origin master && git -C air6-open reset --hard FETCH_HEAD && python3 -u air6-open/flash.py -y
   ```
 
 ---
