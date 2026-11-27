@@ -12,11 +12,30 @@
 > - **SSH 与全端口免密全开**：默认开启 **SSH (`:22`)、Modem 后台 (`:50051`)、Web 终端 `ttyd` (`:7681`)、局域网测速 `Homebox` (`:3300`)、Telnet (`:23`)、OpenClash 面板与背面 `USB-A` 口 `ADB`**（`root` 默认空密码免密登录）。
 > - **永久免费共享**：严禁任何二道贩子改名或收费倒卖！
 
-📖 **完整图文级 `USB-A` SP Flash Tool 顶 `RESET` 线刷教程请查看：[FLASH_GUIDE.md](./FLASH_GUIDE.md)**
+🤖 **【官方首选 · 零门槛 0 报错】WorkBuddy (`DS 4.1`) AI 全自动傻瓜刷机保姆级教程：[AI_FLASH_GUIDE.md](./AI_FLASH_GUIDE.md)**
+📖 **手动 `USB-A` SP Flash Tool V6 顶 `RESET` 线刷图文教程：[FLASH_GUIDE.md](./FLASH_GUIDE.md)**
 
 ---
 
-## 一、方式一（最推荐）：SP Flash Tool V6 官方工具 `USB-A` 一步线刷
+## 一、方式一（官方最推荐 · 小白零门槛）：下载 WorkBuddy 使用 `DS 4.1` 全自动 AI 代刷
+
+无需懂命令行、无需手动配 Python/SSH 环境、不怕电脑中文路径或第三方精简固件报错！本仓库已内置专用 AI 刷机安全规范 [`AGENTS.md`](./AGENTS.md)，让 **`DS 4.1`** 自动帮你检测电脑环境、识别任意路由器网段、备份原机唯一 `IMEI/校准` 至电脑并刷入原版 OP 满血系统：
+
+1. **下载安装 WorkBuddy 并新建纯英文工作目录**：
+   - 访问官网 **[https://www.codebuddy.cn/work/](https://www.codebuddy.cn/work/)**（备用 `https://www.workbuddy.cn/`）下载安装 **WorkBuddy**（Windows / macOS 均免费支持），微信/QQ 扫码登录并允许本地命令执行权限。
+   - 在电脑磁盘根目录新建一个**纯英文无空格文件夹**（如 **`C:\Air6_Work`** 或 **`D:\Air6_Work`**，**切勿建在「桌面」或中文目录**），在 WorkBuddy 中打开该文件夹作为工作空间。
+2. **切换模型为 `DS 4.1` 并粘贴一键刷机口令**：
+   - 在输入框模型菜单中选择 **`DS 4.1`**（DeepSeek 4.1，Agent 模式），保持电脑连着外网，直接复制粘贴以下口令发送（*原厂未改机/救砖口令与详细要求请看 **[AI_FLASH_GUIDE.md](./AI_FLASH_GUIDE.md)***）：
+   ```text
+   请帮我全自动给 SoftBank Air6 刷入 op-original 分支的原版 OpenWrt 23.05.5 满血解锁版固件（作者 macyoe）：
+   1. 现在我电脑连着外网，请先检查并配好 git、Python 3 和 OpenSSH 环境，然后在当前纯英文目录执行：git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op
+   2. 克隆完成后，请先完整阅读 air6-op/AGENTS.md，严格遵守保护本机 IMEI/nvdata/nvcfg/nvram 的安全红线并校验 41 个镜像 SHA-256。
+   3. 准备好后提示我断开电脑 Wi-Fi、用网线连接 Air6 背面黄色 LAN 口；等我回复【已连好】后进入 air6-op 执行 python flash.py -y 完成本机备份、双槽位刷入及重启验收！
+   ```
+
+---
+
+## 二、方式二（原厂未改机 / 救砖手动线刷）：SP Flash Tool V6 `USB-A` 一步线刷
 
 不论是**日版软银原厂未改机**还是**救砖**（`Sercomm A901` / `DASAN A775` 通刷），只需一根 **USB-A 双公头数据线（公对公刷机线）** 即可一步刷入原版 OP 满血系统（硬件级跳过保护本机唯一 `IMEI / 5G 校准 / MAC`）：
 
@@ -37,7 +56,7 @@
 
 ---
 
-## 二、方式二：已刷 AirOS Pro / QWRT / OpenWrt 机器 —— 双击脚本一键全自动通刷原版 OP
+## 三、方式三（已改机手动直刷）：AirOS Pro / QWRT / OpenWrt 双击脚本一键通刷原版 OP
 
 不论机器当前运行的是 **AirOS Pro（含旧版未开 SSH 机型）**、**QWRT** 还是 **OpenWrt**，全机型零拦截无差别放行！插背面 LAN 网线（或插背面 USB-A 数据线走 ADB 通道）即可一键自动备份原机校准至电脑 `device_backups/` 并无损刷入原版 OP：
 
@@ -53,7 +72,7 @@
 
 ---
 
-## 三、刷后默认登录与全开放端口一览
+## 四、刷后默认登录与全开放端口一览
 
 | 服务 / 入口 | 默认地址 / 端口 | 默认账号密码 |
 | :--- | :--- | :--- |
