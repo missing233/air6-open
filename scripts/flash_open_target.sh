@@ -164,7 +164,12 @@ ensure_open_ssh_overlay() {
     if [ -f "$ov_dir/usr/lib/air6-nr/start.sh" ]; then
         sed -i '/air6-ota-core/d' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
         sed -i 's/\[ ! -e "\$state\/disabled" \]/rm -f "\$state\/disabled" \/etc\/air6-nr.disabled 2>\/dev\/null; [ ! -e "\/var\/run\/.never_disable_nr" ]/' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
+        sed -i 's/kill "\$p" 2>\/dev\/null/kill -9 "\$p" 2>\/dev\/null; killall -9 mipc_wan_cli 2>\/dev\/null || true/g' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
         chmod 755 "$ov_dir/usr/lib/air6-nr/start.sh"
+    fi
+    if [ -f "$ov_dir/usr/sbin/air6-netwatch" ]; then
+        sed -i 's/kill "\$p" 2>\/dev\/null/kill -9 "\$p" 2>\/dev\/null; killall -9 mipc_wan_cli 2>\/dev\/null || true/g' "$ov_dir/usr/sbin/air6-netwatch" 2>/dev/null || true
+        chmod 755 "$ov_dir/usr/sbin/air6-netwatch"
     fi
     [ -f "$ov_dir/etc/modules.d/70-hw_nat" ] || echo hw_nat > "$ov_dir/etc/modules.d/70-hw_nat"
     cat > "$ov_dir/etc/config/dropbear" <<'EOF'

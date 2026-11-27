@@ -21,7 +21,10 @@ at() {
     mipc_wan_cli --at_cmd "$1" >"$out" 2>/dev/null &
     p=$!
     while [ "$t" -gt 0 ] && kill -0 "$p" 2>/dev/null; do sleep 1; t=$((t - 1)); done
-    kill -0 "$p" 2>/dev/null && kill "$p" 2>/dev/null
+    if kill -0 "$p" 2>/dev/null; then
+        kill -9 "$p" 2>/dev/null
+        killall -9 mipc_wan_cli 2>/dev/null || true
+    fi
     txt=$(tr -d '\r' <"$out" 2>/dev/null || true)
     rm -f "$out"
     if printf '%s\n' "$txt" | grep -q '^> *$'; then
@@ -29,7 +32,7 @@ at() {
         mipc_wan_cli --at_cmd "$1" >"$out" 2>/dev/null &
         p=$!; t=${2:-10}
         while [ "$t" -gt 0 ] && kill -0 "$p" 2>/dev/null; do sleep 1; t=$((t - 1)); done
-        kill -0 "$p" 2>/dev/null && kill "$p" 2>/dev/null
+        kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null
         txt=$(tr -d '\r' <"$out" 2>/dev/null || true)
         rm -f "$out"
     fi

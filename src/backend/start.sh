@@ -35,7 +35,7 @@ at() {
     mipc_wan_cli --at_cmd "$1" >"$out" 2>/dev/null &
     p=$!
     while [ "$t" -gt 0 ] && kill -0 "$p" 2>/dev/null; do sleep 1; t=$((t - 1)); done
-    if kill -0 "$p" 2>/dev/null; then kill "$p" 2>/dev/null; echo "TIMEOUT $1" >&2; fi
+    if kill -0 "$p" 2>/dev/null; then kill -9 "$p" 2>/dev/null; echo "TIMEOUT $1" >&2; fi
     txt=$(tr -d '\r' <"$out" 2>/dev/null || true)
     rm -f "$out"
     if printf '%s\n' "$txt" | grep -q '^> *$'; then
@@ -43,7 +43,7 @@ at() {
         mipc_wan_cli --at_cmd "$1" >"$out" 2>/dev/null &
         p=$!; t=${2:-15}
         while [ "$t" -gt 0 ] && kill -0 "$p" 2>/dev/null; do sleep 1; t=$((t - 1)); done
-        kill -0 "$p" 2>/dev/null && kill "$p" 2>/dev/null
+        kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null
         txt=$(tr -d '\r' <"$out" 2>/dev/null || true)
         rm -f "$out"
     fi
@@ -177,11 +177,15 @@ if [ -f /data/NL06_001_patched ] && [ -d /mnt/vendor/nvdata/md/NVRAM/CALIBRAT ];
     fi
 fi
 
-# 0b. Recover mipc_wan daemon if an earlier MD1 reset/EE left AT IPC disconnected while md1:4 is ready
+# 0b. Recover wedged ttyCMIPC6 / mipc_wan_cli if an earlier early-boot AT call hung holding ttyCMIPC6 (EBUSY)
 if grep -q "md1:4" /sys/kernel/ccci/boot 2>/dev/null; then
     if ! at "AT" 4 | grep -q "OK"; then
-        [ -x /etc/init.d/mipc_wan.init ] && /etc/init.d/mipc_wan.init restart >/dev/null 2>&1 || true
-        sleep 2
+        killall -9 mipc_wan_cli 2>/dev/null || true
+        sleep 1
+        if ! at "AT" 4 | grep -q "OK"; then
+            [ -x /etc/init.d/mipc_wan.init ] && /etc/init.d/mipc_wan.init restart >/dev/null 2>&1 || true
+            sleep 2
+        fi
     fi
 fi
 
