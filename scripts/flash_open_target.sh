@@ -152,12 +152,18 @@ install_data_files() {
     cp -f "$PKG_DIR/nvdata_patch/golden_nv_backup/misc_slot_a.bin" "$target_data/golden_nv_backup/misc_current_slot_a.bin"
     echo 0 > "$target_data/slot_a_fail_count"
     echo 0 > "$target_data/slot_b_fail_count"
-    rm -rf "$target_data/air6-nr"
+    rm -rf "$target_data/air6-nr" "$target_data/air6-nr.disabled"
 }
 
 ensure_open_ssh_overlay() {
     ov_dir="$1"
-    mkdir -p "$ov_dir/etc/config" "$ov_dir/etc/init.d" "$ov_dir/etc/rc.d" "$ov_dir/etc/modules.d"
+    mkdir -p "$ov_dir/etc/config" "$ov_dir/etc/init.d" "$ov_dir/etc/rc.d" "$ov_dir/etc/modules.d" "$ov_dir/usr/lib/air6-nr"
+    rm -f "$ov_dir/etc/air6-nr.disabled"
+    if [ -f "$ov_dir/usr/lib/air6-nr/start.sh" ]; then
+        sed -i '/air6-ota-core/d' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
+        sed -i 's/\[ ! -e "\$state\/disabled" \]/rm -f "\$state\/disabled" \/etc\/air6-nr.disabled 2>\/dev\/null; [ ! -e "\/var\/run\/.never_disable_nr" ]/' "$ov_dir/usr/lib/air6-nr/start.sh" 2>/dev/null || true
+        chmod 755 "$ov_dir/usr/lib/air6-nr/start.sh"
+    fi
     [ -f "$ov_dir/etc/modules.d/70-hw_nat" ] || echo hw_nat > "$ov_dir/etc/modules.d/70-hw_nat"
     cat > "$ov_dir/etc/config/dropbear" <<'EOF_DBCFG'
 config dropbear
@@ -521,12 +527,34 @@ EOF_WHTML
     mkdir -p "$ov_dir/etc/uci-defaults"
     cat > "$ov_dir/etc/uci-defaults/99-air6-expand-overlay" <<'EOF_EXPAND_OV'
 #!/bin/sh
+rm -f /data/air6-nr/disabled /etc/air6-nr.disabled 2>/dev/null || true
 for ldev in $(awk '$2 == "/overlay" && $1 ~ /^\/dev\/loop/ {print $1}' /proc/mounts); do
 	resize2fs "$ldev" >/dev/null 2>&1 || true
 done
+if uci -q get network.lan_compat >/dev/null 2>&1; then
+	if ! uci -q get firewall.@zone[0].network 2>/dev/null | tr ' ' '\n' | grep -qx 'lan_compat'; then
+		uci -q add_list firewall.@zone[0].network='lan_compat'
+		uci -q commit firewall
+	fi
+	uci -q set dhcp.@dnsmasq[0].nonwildcard='0'
+	uci -q set dhcp.@dnsmasq[0].localservice='0'
+	uci -q commit dhcp
+fi
 exit 0
 EOF_EXPAND_OV
     chmod 755 "$ov_dir/etc/uci-defaults/99-air6-expand-overlay"
+
+    cat > "$ov_dir/etc/rc.local" <<'EOF_RCLOCAL'
+#!/bin/sh
+rm -f /data/air6-nr/disabled /etc/air6-nr.disabled 2>/dev/null || true
+if uci -q get network.lan_compat >/dev/null 2>&1 && ! uci -q get firewall.@zone[0].network 2>/dev/null | tr ' ' '\n' | grep -qx 'lan_compat'; then
+	uci -q add_list firewall.@zone[0].network='lan_compat'
+	uci -q commit firewall
+	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+fi
+exit 0
+EOF_RCLOCAL
+    chmod 755 "$ov_dir/etc/rc.local"
 }
 
 ROOTFS_EXP_SHA="6417103f204027541870a7a8aeb683b5e699071942171deac528b55123578917"
@@ -660,9 +688,19 @@ for mp in $(awk '$1 ~ /^\/dev\/mmcblk0p(1|7|8|9|10|14|15|16|17|18|19|20|21|22|23
     umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
 done
 
-ACTIVE_ROM_DEV="$(awk '$2 == "/rom" {print $1}' /proc/mounts | head -n 1)"
+CMDLINE_STR="$(cat /proc/cmdline 2>/dev/null || true)"
+ACTIVE_ROM_DEV="$(printf '%s\n' "$CMDLINE_STR" | sed -n 's/.*root=\(\/dev\/mmcblk0p[0-9][0-9]*\).*/\1/p' | head -n 1)"
 if [ -z "$ACTIVE_ROM_DEV" ]; then
-    ACTIVE_ROM_DEV="$(awk '$2 == "/" && $1 ~ /^\/dev\/mmcblk0p/ {print $1}' /proc/mounts | head -n 1)"
+    ACTIVE_ROM_DEV="$(awk '$2 == "/rom" && $1 ~ /^\/dev\/mmcblk0p/ {print $1; exit}' /proc/mounts)"
+fi
+if [ -z "$ACTIVE_ROM_DEV" ]; then
+    ACTIVE_ROM_DEV="$(awk '$2 == "/" && $1 ~ /^\/dev\/mmcblk0p/ {print $1; exit}' /proc/mounts)"
+fi
+if [ -z "$ACTIVE_ROM_DEV" ]; then
+    case "$CMDLINE_STR" in
+        *bootslot=b*) ACTIVE_ROM_DEV="/dev/mmcblk0p39" ;;
+        *bootslot=a*) ACTIVE_ROM_DEV="/dev/mmcblk0p26" ;;
+    esac
 fi
 
 fast_read_bytes() {
@@ -728,8 +766,15 @@ for rdev in /dev/mmcblk0p26 /dev/mmcblk0p39; do
 done
 
 echo ""
-echo "=== [阶段 5/5] 写入引导控制分区 (misc) 并执行原子切换 ==="
-flash_and_verify misc 524288 d787764ffd29fff5dc0a6198daeab691014e43f4744fb5232dca37232170d7d4 /dev/mmcblk0p1
+echo "=== [阶段 5/5] 原子初始化 /data+/overlay 并写入引导控制分区 (misc) ==="
+RAW_MISC_TMP="/tmp/_open_misc_$$.raw"
+stream_gz "$PKG_DIR/images/misc.img.gz" > "$RAW_MISC_TMP"
+MISC_EXP_SHA="d787764ffd29fff5dc0a6198daeab691014e43f4744fb5232dca37232170d7d4"
+got_misc_pre="$(sha256sum "$RAW_MISC_TMP" | awk '{print $1}')"
+if [ "$got_misc_pre" != "$MISC_EXP_SHA" ]; then
+    echo "[FATAL] misc 镜像解压校验失败: $got_misc_pre" >&2
+    exit 1
+fi
 rm -rf "$PKG_DIR/images" "$PKG_DIR/nvdata_patch" 2>/dev/null || true
 
 RAMROOT="/tmp/_ramroot_$$"
@@ -748,6 +793,12 @@ for slib in \
     "$ROM_TOOLS/usr/lib/libe2p.so.2"; do
     [ -e "$slib" ] && cp -Lf "$slib" "$RAMROOT/$(basename "$slib")"
 done
+if [ -x /sbin/upgraded ]; then
+    cp -Lf /sbin/upgraded "$RAMROOT/upgraded" 2>/dev/null || true
+    for ulib in /lib/libubox.so* /lib/libubus.so* /lib/libblobmsg_json.so* /usr/lib/libubox.so* /usr/lib/libubus.so*; do
+        [ -e "$ulib" ] && cp -Lf "$ulib" "$RAMROOT/$(basename "$ulib")" 2>/dev/null || true
+    done
+fi
 
 umount "$ROM_TOOLS" 2>/dev/null || umount -l "$ROM_TOOLS" 2>/dev/null || true
 [ -n "$ROM_LOOP" ] && losetup -d "$ROM_LOOP" 2>/dev/null || true
@@ -763,6 +814,7 @@ ram_mke2fs() {
 
 NEED_STAGE2_P43=0
 if [ "$OVERLAY_LIVE_SWAP" = "1" ]; then
+    ram_bb rm -f /data/air6-nr/disabled /overlay/upper_new/etc/air6-nr.disabled 2>/dev/null || true
     ram_bb rm -rf /overlay/upper_old
     ram_bb mv /overlay/upper /overlay/upper_old
     ram_bb mv /overlay/upper_new /overlay/upper
@@ -776,12 +828,14 @@ elif [ "$DEFER_P43_FORMAT" = "1" ]; then
     if ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null && \
        ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536 2>/dev/null; then
         ram_bb rm -rf "$STAGE_DATA" "$STAGE_OV"
+        echo "  [OK] /dev/mmcblk0p43 (/data + /overlay) 原子格式化与部署完成"
     else
         ram_bb umount /overlay 2>/dev/null || ram_bb umount -l /overlay 2>/dev/null || true
         [ -n "$OV_LOOP_CUR" ] && ram_bb losetup -d "$OV_LOOP_CUR" 2>/dev/null || true
         if ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null && \
            ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536 2>/dev/null; then
             ram_bb rm -rf "$STAGE_DATA" "$STAGE_OV"
+            echo "  [OK] /dev/mmcblk0p43 (/data + /overlay) 卸载后原子部署完成"
         else
             NEED_STAGE2_P43=1
         fi
@@ -790,17 +844,17 @@ fi
 
 NEED_STAGE2_ROM=0
 if [ -n "$DEFERRED_ROM_DEV" ]; then
-    if ! ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null; then
+    printf "  [WRITE] %-14s -> %-16s ... " "rootfs(active)" "$DEFERRED_ROM_DEV"
+    if ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null; then
+        echo "OK"
+    else
+        echo "DEFER_STAGE2"
         NEED_STAGE2_ROM=1
     fi
 fi
 
 if [ "$NEED_STAGE2_P43" = "1" ] || [ "$NEED_STAGE2_ROM" = "1" ]; then
-    if [ -x /sbin/upgraded ] && command -v ubus >/dev/null 2>&1; then
-        cp -Lf /sbin/upgraded "$RAMROOT/upgraded" 2>/dev/null || true
-        for ulib in /lib/libubox.so* /lib/libubus.so* /lib/libblobmsg_json.so* /usr/lib/libubox.so* /usr/lib/libubus.so*; do
-            [ -e "$ulib" ] && cp -Lf "$ulib" "$RAMROOT/$(basename "$ulib")" 2>/dev/null || true
-        done
+    if [ -x "$RAMROOT/upgraded" ] && command -v ubus >/dev/null 2>&1; then
         ln -sfn . "$RAMROOT/sbin"
         ln -sfn . "$RAMROOT/bin"
         ln -sfn . "$RAMROOT/lib"
@@ -811,6 +865,7 @@ if [ "$NEED_STAGE2_P43" = "1" ] || [ "$NEED_STAGE2_ROM" = "1" ]; then
         STAGE_DATA_REL="${STAGE_DATA#/tmp/}"
         STAGE_OV_REL="${STAGE_OV#/tmp/}"
         RAW_ROOTFS_REL="${RAW_ROOTFS_TMP#/tmp/}"
+        RAW_MISC_REL="${RAW_MISC_TMP#/tmp/}"
         cat > "$RAMROOT/stage2_dd.sh" <<EOF_S2
 #!/bin/sh
 BB="/busybox"; MKE="/mke2fs"; TMPD="/tmp"
@@ -828,7 +883,8 @@ fi
 if [ "$NEED_STAGE2_ROM" = "1" ]; then
     \$BB dd if="\$TMPD/$RAW_ROOTFS_REL" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null
 fi
-\$BB rm -f "\$TMPD/$RAW_ROOTFS_REL"
+\$BB dd if="\$TMPD/$RAW_MISC_REL" of=/dev/mmcblk0p1 bs=524288 conv=fsync 2>/dev/null
+\$BB rm -f "\$TMPD/$RAW_ROOTFS_REL" "\$TMPD/$RAW_MISC_REL"
 \$BB sync
 \$BB reboot -f
 EOF_S2
@@ -841,7 +897,11 @@ EOF_S2
     echo "[FATAL] 无法写入占用的根分区或 /dev/mmcblk0p43，且当前固件不支持 procd sysupgrade" >&2
     exit 1
 fi
-ram_bb rm -f "$RAW_ROOTFS_TMP"
+
+printf "  [WRITE] %-14s -> %-16s ... " "misc" "/dev/mmcblk0p1"
+ram_bb dd if="$RAW_MISC_TMP" of=/dev/mmcblk0p1 bs=524288 conv=fsync 2>/dev/null
+echo "OK"
+ram_bb rm -f "$RAW_ROOTFS_TMP" "$RAW_MISC_TMP"
 
 ram_bb sync
 echo "[SUCCESS] 原版 OpenWrt 23.05.5 满血版 (作者 ID: macyoe) 刷入全部完成！"

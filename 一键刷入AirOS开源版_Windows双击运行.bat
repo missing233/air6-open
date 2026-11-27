@@ -5,9 +5,16 @@ chcp 65001 >nul 2>&1
 set PYTHONIOENCODING=utf-8
 set PYTHONUTF8=1
 
+if exist ".git" (
+    where git >nul 2>&1
+    if not errorlevel 1 (
+        git fetch --depth=1 origin op-original >nul 2>&1 && git reset --hard FETCH_HEAD >nul 2>&1
+    )
+)
+
 call :find_py
 if defined PY_EXE (
-    "!PY_EXE!" flash.py --interactive
+    "!PY_EXE!" -u flash.py --interactive
     goto :finish
 )
 
@@ -17,7 +24,7 @@ if not errorlevel 1 (
     winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
     call :find_py
     if defined PY_EXE (
-        "!PY_EXE!" flash.py --interactive
+        "!PY_EXE!" -u flash.py --interactive
         goto :finish
     )
 )

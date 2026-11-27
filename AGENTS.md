@@ -31,20 +31,21 @@
    - 若 Windows 电脑未安装真 Python（注意甄别 `WindowsApps\python.exe` 微软商店空壳），可自动执行：
      `winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements`
    - Windows 下确认 `ssh.exe` 与 `ssh-keygen.exe` 可用（检查 `C:\Windows\System32\OpenSSH` 或 `Git\usr\bin`；若缺失提示启用 `OpenSSH.Client`）。
-2. **拉取/校验最新刷机包（趁用户电脑尚有外网时先完成！）**：
-   - 若当前目录尚未克隆仓库，趁用户电脑连着互联网，先拉取完整仓库：
+2. **拉取/强制同步最新刷机包（趁用户电脑尚有外网时先完成，严禁用 `git pull`！）**：
+   - 使用幂等拉取命令（首次自动克隆，重复运行自动增量同步最新修复且保留 `device_backups`）：
      * 刷 **AirOS 现代化控制台开源版（默认推荐）**：
-       `git clone --depth=1 https://gitee.com/macyuo/air6-open.git`
+       - PowerShell：`if (!(Test-Path air6-open\.git)) { git clone --depth=1 https://gitee.com/macyuo/air6-open.git }; git -C air6-open fetch --depth=1 origin master; git -C air6-open reset --hard FETCH_HEAD`
+       - macOS/Linux：`[ -d air6-open/.git ] || git clone --depth=1 https://gitee.com/macyuo/air6-open.git; git -C air6-open fetch --depth=1 origin master && git -C air6-open reset --hard FETCH_HEAD`
      * 刷 **原版 OpenWrt 23.05.5 (`20261109`) + `:50051` Modem 后台满血版**：
-       `git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op`
-   - 运行 `python flash.py --help` 或校验 `checksums.sha256` 确认 41 个组件完整无损。
+       - PowerShell：`if (!(Test-Path air6-op\.git)) { git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op }; git -C air6-op fetch --depth=1 origin op-original; git -C air6-op reset --hard FETCH_HEAD`
+   - 运行 `python -u air6-open/flash.py --help` 确认环境正常。
 3. **判断待刷 Air6 当前状态并自动选择最优通道**：
    - **通道 A（最常见：机器已刷过 AirOS Pro / QWRT / ImmortalWrt / OpenWrt / 过渡系统）**：
      1. 检查电脑网卡路由与网段（Windows `ipconfig` / macOS `ifconfig`）。
      2. **关键防冲突检查**：如果电脑同时连着家里 `192.168.1.x` 的 Wi-Fi（家里光猫/设备常占用 `192.168.1.1` 或 `192.168.1.100`），请先提醒用户**暂时断开电脑 Wi-Fi，仅保留连接 Air6 背面黄色 LAN 口的网线（或背面白色 USB-A 口数据线）**。
-     3. 直接运行一键全自动刷机命令：
+     3. 直接运行无缓冲一键全自动刷机命令（务必加 `-u` 实时输出进度）：
         ```bash
-        python flash.py -y
+        python -u flash.py -y
         ```
      4. `flash.py` 内置全环境自适应能力：
         - 自动扫描所有本地网卡网关及常用地址（`192.168.11.1`、`192.168.1.100`、`192.168.3.1`、`192.168.1.1`、`192.168.8.1` 等）以及 `USB ADB` 通道；
@@ -70,8 +71,11 @@
 ## 三、刷后验收标准（交付前必查）
 
 刷机完成路由器重启（约需 60 ~ 90 秒）后，请帮用户验证：
-1. 电脑网卡已获取到 `192.168.1.x` 网段地址（若刷前旧固件是 `192.168.8.1` / `192.168.11.1`，可提醒用户重插一下网线或运行 `ipconfig /renew` 刷新 DHCP）。
-2. 访问后台与 SSH 连通性：
+1. **确认电脑网卡恢复自动获取 IP（DHCP）与自动获取 DNS**：
+   - 检查 `ipconfig /all`：确保有线网卡处于 **DHCP 自动获取**（获取到 `192.168.1.1xx`，网关与 DNS 为 `192.168.1.100`），**切勿遗留手动静态 IP（如 `192.168.3.50` / `192.168.8.x` 未填网关/DNS 导致电脑无法上网）**；若仍停留在旧网段，帮用户执行 `ipconfig /release; ipconfig /renew`。
+2. **确认 5G 全频段 (`n41` / `n78`) 与上网转发正常**：
+   - 若机器此前刷过早期闭源版残留了 `/data/air6-nr/disabled` 导致只有 `n28` 没有 `n41`，最新版 `flash.py` 与开机自愈脚本会自动清除该标记并拉起 `/usr/lib/air6-nr/start.sh`（也可通过 `ssh root@192.168.1.100 "rm -f /data/air6-nr/disabled /etc/air6-nr.disabled; rmdir /tmp/air6-nr-attempted 2>/dev/null; /bin/sh /usr/lib/air6-nr/start.sh &"` 秒级修复）。
+3. **访问后台与 SSH 连通性**：
    - `master` 分支：主控制台 `http://192.168.1.100/`（免密）、原生 LuCI `http://192.168.1.100/cgi-bin/luci/`（`root` 空密码）、SSH `ssh root@192.168.1.100`（`:22` 免密）、网页终端 `:7681`、测速 `:3300`。
    - `op-original` 分支：原版 LuCI `http://192.168.1.100/cgi-bin/luci/`（`root` 空密码）、原版 Modem 控制台 `http://192.168.1.100:50051/`、SSH `:22` 免密、网页终端 `:7681`。
    - 默认 Wi-Fi 7 名称：`AP_MTK_MLO` / `AP_MTK_2.4G`，初始密码：`12345678`。
