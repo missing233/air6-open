@@ -171,6 +171,14 @@ EOF
     [ -f "$ov_dir/etc/init.d/dropbear" ] && chmod 755 "$ov_dir/etc/init.d/dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/S19dropbear"
     ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/K50dropbear"
+    if [ -f "$ov_dir/etc/init.d/air6-nr" ] || [ -f "$ROM_TOOLS/etc/init.d/air6-nr" ]; then
+        ln -sfn ../init.d/air6-nr "$ov_dir/etc/rc.d/S98air6-nr"
+        ln -sfn ../init.d/air6-nr "$ov_dir/etc/rc.d/K10air6-nr"
+    fi
+    if [ -f "$ov_dir/etc/init.d/air6-netwatch" ] || [ -f "$ROM_TOOLS/etc/init.d/air6-netwatch" ]; then
+        ln -sfn ../init.d/air6-netwatch "$ov_dir/etc/rc.d/S99air6-netwatch"
+        ln -sfn ../init.d/air6-netwatch "$ov_dir/etc/rc.d/K10air6-netwatch"
+    fi
 
     # Fix LuCI "Modem" menu & /wind/ entry so it opens AirOS 5G Modem Console cleanly (no 404)
     cat > "$ov_dir/www/luci-static/resources/view/wind/index.js" <<'EOF_LUCI_MODEM'
@@ -249,6 +257,27 @@ rom_exec() {
     "$ROM_TOOLS/lib/libc.so" --library-path "$ROM_TOOLS/lib:$ROM_TOOLS/usr/lib" "$ROM_TOOLS/$bin_rel" "$@"
 }
 
+extract_overlay_tar() {
+    dest_dir="$1"
+    tar_excl="/tmp/_tar_excl_$$"
+    cat > "$tar_excl" <<'EOF_TEXCL'
+S98air6-nr
+K10air6-nr
+S99air6-netwatch
+K10air6-netwatch
+./etc/rc.d/S98air6-nr
+./etc/rc.d/K10air6-nr
+./etc/rc.d/S99air6-netwatch
+./etc/rc.d/K10air6-netwatch
+etc/rc.d/S98air6-nr
+etc/rc.d/K10air6-nr
+etc/rc.d/S99air6-netwatch
+etc/rc.d/K10air6-netwatch
+EOF_TEXCL
+    stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | rom_exec bin/busybox tar -xpf - -X "$tar_excl" -C "$dest_dir"
+    rm -f "$tar_excl"
+}
+
 OV_LOOP_CUR="$(awk '$2 == "/overlay" && $3 == "ext4" && $1 ~ /^\/dev\/loop[0-9]+$/ {print $1; exit}' /proc/mounts)"
 OV_LOOP_NAME="${OV_LOOP_CUR#/dev/}"
 OV_BACKING=""
@@ -272,7 +301,7 @@ if [ "$OV_BACKING" = "/dev/mmcblk0p43" ] && [ "$OV_OFFSET" = "268435456" ] && \
     install_data_files "/data"
     rm -rf /overlay/upper_new
     mkdir -p /overlay/upper_new
-    stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | rom_exec bin/busybox tar -xpf - -C /overlay/upper_new
+    extract_overlay_tar "/overlay/upper_new"
     rm -rf "$PKG_DIR/overlay"
     ensure_open_ssh_overlay "/overlay/upper_new"
     OVERLAY_LIVE_SWAP=1
@@ -287,7 +316,7 @@ else
     rm -rf "$STAGE_OV"
     mkdir -p "$STAGE_OV/upper" "$STAGE_OV/work"
     ln -sfn 2 "$STAGE_OV/.fs_state"
-    stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | rom_exec bin/busybox tar -xpf - -C "$STAGE_OV/upper"
+    extract_overlay_tar "$STAGE_OV/upper"
     rm -rf "$PKG_DIR/overlay"
     ensure_open_ssh_overlay "$STAGE_OV/upper"
 

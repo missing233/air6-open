@@ -224,6 +224,7 @@ def ssh_base_args(ip: str, port: int, key_path: Path | None = None, batch: bool 
         "-p", str(port),
         "-o", "StrictHostKeyChecking=no",
         "-o", f"UserKnownHostsFile={null_known}",
+        "-o", "LogLevel=ERROR",
         "-o", "ConnectTimeout=8",
         "-o", "ServerAliveInterval=10",
     ] + get_ssh_compat_opts()
@@ -727,7 +728,7 @@ def main() -> None:
     bkp_sh = (REPO_DIR / "scripts" / "backup_device.sh").read_bytes()
     subprocess.run(
         ssh_base_args(target_ip, target_port, key_path=key_path, batch=True)
-        + [f"rm -rf {remote_bkp} && cat > /tmp/_bkp.sh && sh /tmp/_bkp.sh {remote_bkp}"],
+        + [f"rm -rf {remote_bkp} && cat > /tmp/_bkp.sh && sh /tmp/_bkp.sh {remote_bkp} --auto"],
         input=bkp_sh, check=True,
     )
     with subprocess.Popen(
@@ -735,7 +736,10 @@ def main() -> None:
         stdout=subprocess.PIPE,
     ) as proc:
         with tarfile.open(fileobj=proc.stdout, mode="r|*") as tf:
-            tf.extractall(path=bkp_dir)
+            if sys.version_info >= (3, 12):
+                tf.extractall(path=bkp_dir, filter="fully_trusted")
+            else:
+                tf.extractall(path=bkp_dir)
         if proc.wait() != 0:
             raise RuntimeError("拉取本机 NVRAM 备份失败，已安全中止刷机！")
     subprocess.run(

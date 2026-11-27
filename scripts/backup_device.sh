@@ -109,6 +109,8 @@ sync
 echo ""
 echo "[OK] 本机备份完成！文件列表："
 ls -lh "$BACKUP_DIR"
-echo ""
-echo "请务必在电脑端执行以下命令将此备份拉回电脑妥善保存："
-echo "  scp -r root@<路由器IP>:$BACKUP_DIR ./"
+if [ "${2:-}" != "--auto" ]; then
+    echo ""
+    echo "请务必在电脑端执行以下命令将此备份拉回电脑妥善保存："
+    echo "  scp -r root@<路由器IP>:$BACKUP_DIR ./"
+fi
