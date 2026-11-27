@@ -3,4 +3,6 @@
 *.sh text eol=lf
 *.py text eol=lf
 *.md text eol=lf
+*.command text eol=lf
+*.bat text eol=crlf
 checksums.sha256 text eol=lf

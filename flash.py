@@ -568,6 +568,12 @@ def verify_post_reboot(wait_sec: int = 120) -> None:
 
 
 def main() -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
     ap = argparse.ArgumentParser(description="SoftBank Air6 — AirOS 满血开源版本一键刷机工具 (作者 ID: macyoe)")
     ap.add_argument("--ip", help="指定待刷 Air6 当前 IP (默认自动扫描电脑网关、常用网段与 USB ADB)")
     ap.add_argument("--port", type=int, help="指定过渡 SSH 端口 (默认自动扫描 22/2222)")
@@ -575,9 +581,24 @@ def main() -> None:
     ap.add_argument("--mtkclient-dir", type=Path, help="可选指定本地 mtkclient 目录")
     ap.add_argument("--yes", "-y", action="store_true", help="免交互确认直接执行")
     ap.add_argument("--no-reboot", action="store_true", help="刷完后不自动重启")
+    ap.add_argument("--interactive", action="store_true", help="双击交互菜单模式 (Windows/macOS 启动器调用)")
     args = ap.parse_args()
 
-    print_banner()
+    if args.interactive:
+        print_banner()
+        print("\n请选择刷机模式（直接按回车默认选 1）：")
+        print("  [1] 网线 / USB 一键全自动直刷（推荐：已刷 AirOS Pro / QWRT / OpenWrt 机器，全机型免拦截）")
+        print("  [2] 生成联发科 SP Flash Tool V6 标准线刷包（适用于日版软银原厂未改机 / 变砖救砖）")
+        sel = input("\n请输入数字 [1/2] (默认 1): ").strip() or "1"
+        if sel == "2":
+            import unpack_sp_flash  # type: ignore
+            unpack_sp_flash.main()
+            return
+        print("\n[提示] 建议先断开电脑 Wi-Fi（避免与家里光猫 192.168.1.100 冲突），仅连接 Air6 网线或背面 USB-A 线。")
+        args.yes = True
+    else:
+        print_banner()
+
     verify_local_repo_checksums()
     key_path, pub_line = get_session_ssh_key()
 
@@ -670,4 +691,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[已取消] 用户中断操作。")
+        sys.exit(130)
+    except Exception as exc:
+        print(f"\n[未完成] {exc}", file=sys.stderr)
+        sys.exit(1)
