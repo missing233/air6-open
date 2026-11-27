@@ -46,7 +46,17 @@ fi
 echo "-> 正在校验刷机包全部文件 SHA-256 完整性 ..."
 (
     cd "$PKG_DIR"
-    sha256sum -c checksums.sha256 >/dev/null
+    if ! sha256sum -c checksums.sha256 >/dev/null 2>&1; then
+        while read -r exp_h rel_f; do
+            [ -n "${exp_h:-}" ] || continue
+            rel_f="${rel_f#\*}"
+            got_h="$(sha256sum "$rel_f" | awk '{print $1}')"
+            if [ "$got_h" != "$exp_h" ]; then
+                echo "[FATAL] 文件校验失败: $rel_f (期望 $exp_h 实际 $got_h)" >&2
+                exit 1
+            fi
+        done < checksums.sha256
+    fi
 )
 echo "[OK] 刷机包全量 SHA-256 校验 100% 通过！"
 
@@ -83,13 +93,20 @@ echo ""
 echo "=== [阶段 2/5] 安全注入 NL06_001 射频继承表与 NLCA_001 满血多载波表 ==="
 TEMP_NV_MNT=""
 NV_ROOT="/mnt/vendor/nvdata"
-EXISTING_NV_MNT="$(awk '$1 == "/dev/mmcblk0p6" {print $2; exit}' /proc/mounts 2>/dev/null || true)"
+NVDATA_DEV="/dev/mmcblk0p4"
+for uev in /sys/class/block/mmcblk0p*/uevent; do
+    if [ -f "$uev" ] && grep -qx "PARTNAME=nvdata" "$uev" 2>/dev/null; then
+        NVDATA_DEV="/dev/$(basename "$(dirname "$uev")")"
+        break
+    fi
+done
+EXISTING_NV_MNT="$(awk -v d="$NVDATA_DEV" '$1 == d {print $2; exit}' /proc/mounts 2>/dev/null || true)"
 if [ -n "$EXISTING_NV_MNT" ]; then
     NV_ROOT="$EXISTING_NV_MNT"
 elif ! mount | grep -q " on /mnt/vendor/nvdata "; then
     TEMP_NV_MNT="/tmp/_mnt_nvdata_$$"
     mkdir -p "$TEMP_NV_MNT"
-    if mount -t ext4 /dev/mmcblk0p6 "$TEMP_NV_MNT" 2>/dev/null; then
+    if mount -t ext4 "$NVDATA_DEV" "$TEMP_NV_MNT" 2>/dev/null; then
         NV_ROOT="$TEMP_NV_MNT"
     fi
 fi
@@ -735,7 +752,28 @@ elif [ "$DEFER_P43_FORMAT" = "1" ]; then
 fi
 
 if [ -n "$DEFERRED_ROM_DEV" ]; then
-    ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null
+    if ! ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null; then
+        if [ -x /sbin/upgraded ] && command -v ubus >/dev/null 2>&1; then
+            cp -Lf /sbin/upgraded "$RAMROOT/upgraded" 2>/dev/null || true
+            for ulib in /lib/libubox.so* /lib/libubus.so* /lib/libblobmsg_json.so* /usr/lib/libubox.so* /usr/lib/libubus.so*; do
+                [ -e "$ulib" ] && cp -Lf "$ulib" "$RAMROOT/$(basename "$ulib")" 2>/dev/null || true
+            done
+            cat > "$RAMROOT/stage2_dd.sh" <<EOF_S2
+#!/bin/sh
+"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" sleep 2
+"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" umount -l /rom /overlay 2>/dev/null || true
+"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null
+"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" rm -f "$RAW_ROOTFS_TMP"
+"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" sync
+"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" reboot -f
+EOF_S2
+            chmod 755 "$RAMROOT/stage2_dd.sh"
+            echo "[SUCCESS] 原版 OpenWrt 23.05.5 满血版 (作者 ID: macyoe) 正在通过 procd 卸载根分区完成最终切换！"
+            ubus call system sysupgrade "{\"prefix\":\"$RAMROOT\",\"path\":\"/tmp\",\"command\":\"$RAMROOT/libc.so --library-path $RAMROOT $RAMROOT/busybox sh $RAMROOT/stage2_dd.sh\"}" >/dev/null 2>&1 || true
+            ram_bb sleep 10
+            exit 0
+        fi
+    fi
 fi
 ram_bb rm -f "$RAW_ROOTFS_TMP"
 

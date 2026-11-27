@@ -20,7 +20,8 @@
 
 不论是**日版软银原厂未改机**还是**救砖**（`Sercomm A901` / `DASAN A775` 通刷），只需一根 **USB-A 双公头数据线（公对公刷机线）** 即可一步刷入原版 OP 满血系统（硬件级跳过保护本机唯一 `IMEI / 5G 校准 / MAC`）：
 
-1. **拉取 `op-original` 分支并一键生成 `SP_Flash_Package/` 线刷目录**：
+1. **双击一键生成纯英文路径 SP 线刷目录（防中文路径报错）**：
+   - **Windows 双击即生成（最省心）**：拉取 `op-original` 分支后，直接双击 **`一键生成SP线刷包_Windows双击运行.bat`**！会自动将标准线刷包解压至纯英文磁盘根目录（如 **`C:\Air6_OP_SP_Flash\`** 或 **`D:\Air6_OP_SP_Flash\`**），自动完成全部 20 个分区镜像 SHA-256 校验并弹窗定位 `flash.xml`！
    - **Windows PowerShell**：
      ```powershell
      git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op; if ($?) { python air6-op/unpack_sp_flash.py }
@@ -30,21 +31,22 @@
      git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op && python air6-op/unpack_sp_flash.py
      ```
 2. **加载并一步刷入**：
-   - 打开 **SP Flash Tool V6 (`flash_tool.exe`)** -> `Download-XML` 选择 `air6-op/SP_Flash_Package/download_agent/flash.xml`；
+   - 打开 **SP Flash Tool V6.2420 及以上版本 (`flash_tool.exe`)**（若用旧版 V6 提示 `LIB DA not match`，在 `Option -> Option -> General` 取消勾选 `Check LIB DA match` 与 `Storage Life Cycle Check` 即可）-> `Download-XML` 选择生成的纯英文路径 `C:\Air6_OP_SP_Flash\download_agent\flash.xml`；
    - 保持默认 **`Download Only`**（**严禁选 `Format All`！**）-> 点击 **`Download`**；
    - **同时拔掉 12V 电源线与 USB-A 线静置 5 秒 -> 将 USB-A 双公头数据线连接机身背面 `USB-A` 口与电脑 -> 卡针顶住底部 `RESET` 小孔插上 12V 电源 3 秒松开**，进度条走完弹出绿色对勾 `√` 即一步完成！
 
 ---
 
-## 二、方式二：已开启 SSH 的机器 —— 插网线一行命令直刷原版 OP
+## 二、方式二：已刷 AirOS Pro / QWRT / OpenWrt 机器 —— 双击脚本一键全自动通刷原版 OP
 
-若机器当前已开启 SSH（例如刚刷了 AirOS 开源版或旧版过渡包），插背面 LAN 网线直接执行即可无损刷入原版 OP：
+不论机器当前运行的是 **AirOS Pro（含旧版未开 SSH 机型）**、**QWRT** 还是 **OpenWrt**，全机型零拦截无差别放行！插背面 LAN 网线（或插背面 USB-A 数据线走 ADB 通道）即可一键自动备份原机校准至电脑 `device_backups/` 并无损刷入原版 OP：
 
+- **Windows 傻瓜双击运行**：直接双击运行根目录下的 **`一键刷入AirOS开源版_Windows双击运行.bat`** 按回车即可！
 - **Windows PowerShell**：
   ```powershell
   git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op; if ($?) { python air6-op/flash.py -y }
   ```
-- **macOS / Linux**：
+- **macOS / Linux（支持双击 `一键刷入AirOS开源版_Mac双击运行.command`）**：
   ```bash
   git clone -b op-original --depth=1 https://gitee.com/macyuo/air6-open.git air6-op && python3 air6-op/flash.py -y
   ```

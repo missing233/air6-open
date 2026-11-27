@@ -63,21 +63,33 @@ dump_gz() {
     fi
 }
 
-# 核心唯一分区备份:
-# p1  = misc (A/B 引导槽位控制)
-# p3  = nvcfg (含本机 Wi-Fi e2p MAC 与校准)
-# p4  = protect1 (SIM/Modem 保护区 1)
-# p5  = protect2 (SIM/Modem 保护区 2)
-# p6  = nvdata (含 HUK 加密 NVD_IMEI 及出厂 5G 校准 NL05_003 / B41 LID)
-# p41 = nvram (出厂底层二进制 NVRAM 备份区)
-# p42 = qraw (本机原始硬件配置描述区)
-dump_gz /dev/mmcblk0p1  misc_orig.img.gz
-dump_gz /dev/mmcblk0p3  nvcfg_orig.img.gz
-dump_gz /dev/mmcblk0p4  protect1_orig.img.gz
-dump_gz /dev/mmcblk0p5  protect2_orig.img.gz
-dump_gz /dev/mmcblk0p6  nvdata_orig.img.gz
-dump_gz /dev/mmcblk0p41 nvram_orig.img.gz
-dump_gz /dev/mmcblk0p42 qraw_orig.img.gz
+find_part_dev() {
+    want_name="$1"
+    fallback_dev="$2"
+    for uev in /sys/class/block/mmcblk0p*/uevent; do
+        if [ -f "$uev" ] && grep -qx "PARTNAME=$want_name" "$uev" 2>/dev/null; then
+            echo "/dev/$(basename "$(dirname "$uev")")"
+            return 0
+        fi
+    done
+    echo "$fallback_dev"
+}
+
+# 核心唯一分区备份 (按真实 GPT PARTNAME 动态定位):
+# misc     (p1 : A/B 引导槽位控制)
+# nvcfg    (p3 : 含本机 Wi-Fi e2p MAC 与校准)
+# nvdata   (p4 : 含 HUK 加密 NVD_IMEI 及出厂 5G 校准 NL05_003 / B41 LID)
+# protect1 (p5 : SIM/Modem 保护区 1)
+# protect2 (p6 : SIM/Modem 保护区 2)
+# nvram    (p13: 出厂底层二进制 NVRAM 备份区)
+# qraw     (p42: 本机原始硬件配置描述区)
+dump_gz "$(find_part_dev misc /dev/mmcblk0p1)"      misc_orig.img.gz
+dump_gz "$(find_part_dev nvcfg /dev/mmcblk0p3)"     nvcfg_orig.img.gz
+dump_gz "$(find_part_dev nvdata /dev/mmcblk0p4)"    nvdata_orig.img.gz
+dump_gz "$(find_part_dev protect1 /dev/mmcblk0p5)"  protect1_orig.img.gz
+dump_gz "$(find_part_dev protect2 /dev/mmcblk0p6)"  protect2_orig.img.gz
+dump_gz "$(find_part_dev nvram /dev/mmcblk0p13)"    nvram_orig.img.gz
+dump_gz "$(find_part_dev qraw /dev/mmcblk0p42)"     qraw_orig.img.gz
 
 if [ -d /mnt/vendor/nvdata/md/NVRAM ]; then
     echo "-> 正在归档挂载态 /mnt/vendor/nvdata/md/NVRAM 文件树 ..."

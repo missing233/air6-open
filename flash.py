@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
 """
 SoftBank Air6 — AirOS 满血开源版本 v1.0.1 (2CC~4CC CA) 跨平台电脑端一键全自动刷机程序
 作者 ID: macyoe | 官方交流 QQ 群: 1137666723
@@ -113,18 +115,86 @@ def tcp_open(host: str, port: int, timeout: float = 1.0) -> bool:
         return False
 
 
+_SSH_BIN_CACHE: dict[str, str] = {}
+_SSH_EXTRA_OPTS: list[str] | None = None
+
+
+def find_ssh_tool(tool_name: str) -> str:
+    if tool_name in _SSH_BIN_CACHE:
+        return _SSH_BIN_CACHE[tool_name]
+    exe = f"{tool_name}.exe" if os.name == "nt" else tool_name
+    hit = shutil.which(tool_name) or shutil.which(exe)
+    if hit:
+        _SSH_BIN_CACHE[tool_name] = hit
+        return hit
+    if os.name == "nt":
+        windir = Path(os.environ.get("SystemRoot", "C:\\Windows"))
+        pf = Path(os.environ.get("ProgramFiles", "C:\\Program Files"))
+        pfx86 = Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)"))
+        for cand in [
+            windir / "Sysnative" / "OpenSSH" / exe,
+            windir / "System32" / "OpenSSH" / exe,
+            pf / "Git" / "usr" / "bin" / exe,
+            pfx86 / "Git" / "usr" / "bin" / exe,
+        ]:
+            if cand.exists():
+                _SSH_BIN_CACHE[tool_name] = str(cand)
+                return str(cand)
+        raise RuntimeError(
+            f"未找到 Windows OpenSSH 组件 ({exe})！\n"
+            "  请以管理员身份打开 PowerShell 运行以下命令启用系统自带 OpenSSH（或安装 Git for Windows）：\n"
+            "    Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0"
+        )
+    return tool_name
+
+
+def get_ssh_compat_opts() -> list[str]:
+    global _SSH_EXTRA_OPTS
+    if _SSH_EXTRA_OPTS is not None:
+        return _SSH_EXTRA_OPTS
+    opts: list[str] = []
+    ssh_bin = find_ssh_tool("ssh")
+    for opt in ["HostKeyAlgorithms=+ssh-rsa", "PubkeyAcceptedKeyTypes=+ssh-rsa"]:
+        probe = subprocess.run(
+            [ssh_bin, "-G", "-o", opt, "root@127.0.0.1"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if probe.returncode == 0:
+            opts.extend(["-o", opt])
+    _SSH_EXTRA_OPTS = opts
+    return opts
+
+
 def clear_known_host(ip: str, port: int) -> None:
+    try:
+        keygen_bin = find_ssh_tool("ssh-keygen")
+    except Exception:
+        return
     targets = [ip] if port == 22 else [ip, f"[{ip}]:{port}"]
     for t in targets:
-        subprocess.run(["ssh-keygen", "-R", t], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run([keygen_bin, "-R", t], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def lock_windows_key_acl(priv: Path) -> None:
+    if os.name != "nt" or not priv.exists():
+        return
+    user = os.environ.get("USERNAME", "").strip()
+    cmd = ["icacls", str(priv), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)", "*S-1-5-32-544:(F)"]
+    if user:
+        cmd.append(f"{user}:(F)")
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 def get_session_ssh_key() -> tuple[Path, str]:
-    base = Path.home()
-    if os.name == "nt" and " " in str(base):
-        base = Path(os.environ.get("SystemDrive", "C:") + "\\")
-    key_dir = base / ".air6-tools"
-    key_dir.mkdir(parents=True, exist_ok=True)
+    keygen_bin = find_ssh_tool("ssh-keygen")
+    key_dir = Path.home() / ".air6-tools"
+    try:
+        key_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        key_dir = Path(tempfile.gettempdir()) / "air6-tools"
+        key_dir.mkdir(parents=True, exist_ok=True)
     priv = key_dir / "air6_flash_ed25519"
     pub = key_dir / "air6_flash_ed25519.pub"
     if not priv.exists() or not pub.exists():
@@ -132,28 +202,31 @@ def get_session_ssh_key() -> tuple[Path, str]:
             if f.exists():
                 f.unlink()
         subprocess.run(
-            ["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(priv)],
+            [keygen_bin, "-t", "ed25519", "-N", "", "-f", str(priv)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
-    if os.name != "nt" and priv.exists():
+    if os.name == "nt":
+        lock_windows_key_acl(priv)
+    elif priv.exists():
         priv.chmod(0o600)
     pub_line = pub.read_text(encoding="utf-8").strip() if pub.exists() else ""
     return priv, pub_line
 
 
 def ssh_base_args(ip: str, port: int, key_path: Path | None = None, batch: bool = True) -> list[str]:
+    ssh_bin = find_ssh_tool("ssh")
     null_known = "NUL" if os.name == "nt" else "/dev/null"
     cmd = [
-        "ssh",
+        ssh_bin,
         "-T",
         "-p", str(port),
         "-o", "StrictHostKeyChecking=no",
         "-o", f"UserKnownHostsFile={null_known}",
         "-o", "ConnectTimeout=8",
         "-o", "ServerAliveInterval=10",
-    ]
+    ] + get_ssh_compat_opts()
     if key_path and key_path.exists():
         cmd += ["-i", str(key_path)]
     if batch:
@@ -166,6 +239,7 @@ def collect_candidate_ips(explicit_ip: str | None) -> list[str]:
     if explicit_ip:
         return [explicit_ip]
     found: list[str] = []
+    local_ips: list[str] = []
 
     def add_ip(ip_s: str) -> None:
         ip_s = ip_s.strip()
@@ -184,18 +258,35 @@ def collect_candidate_ips(explicit_ip: str | None) -> list[str]:
             ipcfg = subprocess.check_output(["ipconfig"], text=True, errors="ignore", timeout=4)
             for m in re.finditer(r"(?:Gateway|网关)[ .:]+(\d+\.\d+\.\d+\.\d+)", ipcfg, re.IGNORECASE):
                 add_ip(m.group(1))
+            for m in re.finditer(r"IPv4[^:\n]*:\s*(\d+\.\d+\.\d+\.\d+)", ipcfg, re.IGNORECASE):
+                local_ips.append(m.group(1))
         elif sys.platform == "darwin":
             out = subprocess.check_output(["netstat", "-rn", "-f", "inet"], text=True, errors="ignore", timeout=4)
             for ln in out.splitlines():
                 parts = ln.split()
                 if len(parts) >= 2 and parts[0] in ("default", "0.0.0.0"):
                     add_ip(parts[1])
+            ifcfg = subprocess.check_output(["ifconfig"], text=True, errors="ignore", timeout=4)
+            for m in re.finditer(r"\binet\s+(\d+\.\d+\.\d+\.\d+)\b", ifcfg):
+                local_ips.append(m.group(1))
         else:
             out = subprocess.check_output(["ip", "-4", "route"], text=True, errors="ignore", timeout=4)
             for m in re.finditer(r"default via (\d+\.\d+\.\d+\.\d+)", out):
                 add_ip(m.group(1))
+            adrout = subprocess.check_output(["ip", "-4", "addr"], text=True, errors="ignore", timeout=4)
+            for m in re.finditer(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", adrout):
+                local_ips.append(m.group(1))
     except Exception:
         pass
+
+    for lip in local_ips:
+        if lip.startswith(("192.168.", "10.", "172.")):
+            prefix = ".".join(lip.split(".")[:3])
+            gw1 = f"{prefix}.1"
+            if gw1 != lip:
+                add_ip(gw1)
+            if prefix == "192.168.1" and lip != "192.168.1.100":
+                add_ip("192.168.1.100")
 
     for ip in DEFAULT_CANDIDATE_IPS:
         add_ip(ip)
@@ -579,13 +670,17 @@ def main() -> None:
         print_banner()
         print("\n请选择刷机模式（直接按回车默认选 1）：")
         print("  [1] 网线 / USB 一键全自动直刷（推荐：已刷 AirOS Pro / QWRT / OpenWrt 机器，全机型免拦截）")
-        print("  [2] 生成联发科 SP Flash Tool V6 标准线刷包（适用于日版软银原厂未改机 / 变砖救砖）")
-        sel = input("\n请输入数字 [1/2] (默认 1): ").strip() or "1"
+        print("  [2] 生成联发科 SP Flash Tool V6 标准线刷包（自动纯英文目录防报错，适用于日版原厂未改机 / 救砖）")
+        print("  [3] 原厂未改机 / 救砖命令行 USB BROM 一键引导直刷（免 SP Flash Tool）")
+        sel = input("\n请输入数字 [1/2/3] (默认 1): ").strip() or "1"
         if sel == "2":
             import unpack_sp_flash  # type: ignore
             unpack_sp_flash.main()
             return
-        print("\n[提示] 建议先断开电脑 Wi-Fi（避免与家里光猫 192.168.1.100 冲突），仅连接 Air6 网线或背面 USB-A 线。")
+        if sel == "3":
+            args.brom = True
+        else:
+            print("\n[提示] 建议先断开电脑 Wi-Fi（避免与家里光猫 192.168.1.100 冲突），仅连接 Air6 网线或背面 USB-A 线。")
         args.yes = True
     else:
         print_banner()
@@ -639,15 +734,25 @@ def main() -> None:
     )
     print(f"[OK] 本机唯一备份已安全保存: {bkp_dir}")
 
-    print("\n[2/3] 正在流式传输双槽位满血固件至目标机内存盘 ...")
+    print("\n[2/3] 正在释放目标机内存盘空间并流式传输双槽位满血固件 ...")
     remote_pkg = "/tmp/air6_open_pkg"
+    prep_tmp_cmd = (
+        "for svc in openclash mihomo nikki passwall passwall2 homeproxy adguardhome dockerd samba4; do "
+        "[ -x /etc/init.d/$svc ] && /etc/init.d/$svc stop >/dev/null 2>&1 || true; done; "
+        "rm -rf /tmp/air6_open_pkg /tmp/air6_factory_backup /tmp/_open_rootfs_* /tmp/_stage_* /tmp/_rom_tools_* /tmp/luci-modulecache /tmp/*.ipk 2>/dev/null || true; "
+        "mount -o remount,size=85% /tmp >/dev/null 2>&1 || true"
+    )
+    subprocess.run(
+        ssh_base_args(target_ip, target_port, key_path=key_path, batch=True) + [prep_tmp_cmd],
+        check=False,
+    )
     with subprocess.Popen(
         ssh_base_args(target_ip, target_port, key_path=key_path, batch=True)
         + [f"rm -rf {remote_pkg} && mkdir -p {remote_pkg} && tar -xf - -C {remote_pkg}"],
         stdin=subprocess.PIPE,
     ) as proc:
         assert proc.stdin is not None
-        with tarfile.open(fileobj=proc.stdin, mode="w|") as tf:
+        with tarfile.open(fileobj=proc.stdin, mode="w|", format=tarfile.USTAR_FORMAT) as tf:
             # Build subset checksums.sha256 for the uploaded target bundle
             full_cs = (REPO_DIR / "checksums.sha256").read_text(encoding="utf-8").splitlines()
             sub_cs = [

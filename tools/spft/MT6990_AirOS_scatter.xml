@@ -31,7 +31,7 @@
       <type>SV5_BL_BIN</type>
       <linear_start_addr>0x0</linear_start_addr>
       <physical_start_addr>0x0</physical_start_addr>
-      <partition_size>0x40000</partition_size>
+      <partition_size>0x400000</partition_size>
       <region>EMMC_BOOT1</region>
       <storage>HW_STORAGE_EMMC</storage>
       <operation_type>BOOTLOADERS</operation_type>
@@ -46,7 +46,7 @@
       <type>SV5_BL_BIN</type>
       <linear_start_addr>0x0</linear_start_addr>
       <physical_start_addr>0x0</physical_start_addr>
-      <partition_size>0x40000</partition_size>
+      <partition_size>0x400000</partition_size>
       <region>EMMC_BOOT2</region>
       <storage>HW_STORAGE_EMMC</storage>
       <operation_type>BOOTLOADERS</operation_type>
@@ -411,7 +411,7 @@
       <storage>HW_STORAGE_EMMC</storage>
       <operation_type>UPDATE</operation_type>
       <is_upgradable>true</is_upgradable>
-      <empty_boot_needed>false</empty_boot_needed>
+      <empty_boot_needed>true</empty_boot_needed>
       <combo_partsize_check>false</combo_partsize_check>
     </partition_index>
     <partition_index name="SYS26">
@@ -426,7 +426,7 @@
       <storage>HW_STORAGE_EMMC</storage>
       <operation_type>UPDATE</operation_type>
       <is_upgradable>true</is_upgradable>
-      <empty_boot_needed>false</empty_boot_needed>
+      <empty_boot_needed>true</empty_boot_needed>
       <combo_partsize_check>false</combo_partsize_check>
     </partition_index>
     <partition_index name="SYS27">
@@ -606,7 +606,7 @@
       <storage>HW_STORAGE_EMMC</storage>
       <operation_type>UPDATE</operation_type>
       <is_upgradable>true</is_upgradable>
-      <empty_boot_needed>false</empty_boot_needed>
+      <empty_boot_needed>true</empty_boot_needed>
       <combo_partsize_check>false</combo_partsize_check>
     </partition_index>
     <partition_index name="SYS39">
@@ -621,7 +621,7 @@
       <storage>HW_STORAGE_EMMC</storage>
       <operation_type>UPDATE</operation_type>
       <is_upgradable>true</is_upgradable>
-      <empty_boot_needed>false</empty_boot_needed>
+      <empty_boot_needed>true</empty_boot_needed>
       <combo_partsize_check>false</combo_partsize_check>
     </partition_index>
     <partition_index name="SYS40">
@@ -709,7 +709,7 @@
       <partition_size>0x2000000</partition_size>
       <region>EMMC_USER</region>
       <storage>HW_STORAGE_EMMC</storage>
-      <operation_type>UPDATE</operation_type>
+      <operation_type>NEEDRESIZE</operation_type>
       <is_upgradable>true</is_upgradable>
       <empty_boot_needed>false</empty_boot_needed>
       <combo_partsize_check>false</combo_partsize_check>
