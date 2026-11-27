@@ -36,15 +36,17 @@
 
 ---
 
-## 二、方式二：已开启 SSH 的机器 —— 插网线一行命令直刷
+## 二、方式二：已刷 AirOS Pro / QWRT / OpenWrt 机器 —— 双击脚本一键全自动通刷
 
-若机器当前已开启 SSH（`22` 或 `2222` 端口），插背面 LAN 网线直接执行（自动备份原机校准至电脑 `device_backups/`）：
+不论机器当前运行的是 **AirOS Pro（含旧版未开 SSH 机型）**、**QWRT** 还是 **OpenWrt**，**全机型零拦截无差别放行**！插背面 LAN 网线（或插背面 USB-A 数据线走 ADB 通道）即可一键自动备份原机唯一校准至电脑 `device_backups/` 并刷入双槽位满血开源系统（刷后 SSH `:22` 免密默认开启）：
 
-- **Windows PowerShell**：
+- **Windows 傻瓜双击运行（最省心）**：
+  克隆或下载解压仓库后，直接双击运行根目录下的 **`一键刷入AirOS开源版_Windows双击运行.bat`** 按回车即可！
+- **Windows PowerShell 一行命令**：
   ```powershell
   git clone --depth=1 https://gitee.com/macyuo/air6-open.git; if ($?) { python air6-open/flash.py -y }
   ```
-- **macOS / Linux**：
+- **macOS / Linux（双击 `一键刷入AirOS开源版_Mac双击运行.command` 或终端执行）**：
   ```bash
   git clone --depth=1 https://gitee.com/macyuo/air6-open.git && python3 air6-open/flash.py -y
   ```

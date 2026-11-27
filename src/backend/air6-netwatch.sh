@@ -313,6 +313,10 @@ modem_guard() {
 
 # 4. Open runtime service mode (all debug & SSH channels enabled)
 seal_guard() {
+    passwd -u root >/dev/null 2>&1 || true
+    if ! pidof dropbear >/dev/null 2>&1; then
+        [ -x /etc/init.d/dropbear ] && /etc/init.d/dropbear start >/dev/null 2>&1 || /usr/sbin/dropbear -p 22 >/dev/null 2>&1 || true
+    fi
     return 0
 }
 

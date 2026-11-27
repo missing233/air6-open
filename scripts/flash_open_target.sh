@@ -135,16 +135,32 @@ install_data_files() {
     rm -rf "$target_data/air6-nr"
 }
 
+ensure_open_ssh_overlay() {
+    ov_dir="$1"
+    mkdir -p "$ov_dir/etc/config" "$ov_dir/etc/rc.d" "$ov_dir/etc/modules.d"
+    [ -f "$ov_dir/etc/modules.d/70-hw_nat" ] || echo hw_nat > "$ov_dir/etc/modules.d/70-hw_nat"
+    cat > "$ov_dir/etc/config/dropbear" <<'EOF'
+config dropbear
+	option enable '1'
+	option PasswordAuth 'on'
+	option RootPasswordAuth 'on'
+	option Port '22'
+EOF
+    chmod 600 "$ov_dir/etc/config/dropbear"
+    [ -f "$ov_dir/etc/init.d/dropbear" ] && chmod 755 "$ov_dir/etc/init.d/dropbear"
+    ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/S19dropbear"
+    ln -sfn ../init.d/dropbear "$ov_dir/etc/rc.d/K50dropbear"
+}
+
 OVERLAY_LIVE_SWAP=0
 if grep -q "^/dev/loop[0-9]* /overlay ext4 " /proc/mounts; then
     install_data_files "/data"
     rm -rf /overlay/upper_new
     mkdir -p /overlay/upper_new
     stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | tar -xpf - -C /overlay/upper_new
-    mkdir -p /overlay/upper_new/etc/modules.d
-    [ -f /overlay/upper_new/etc/modules.d/70-hw_nat ] || echo hw_nat > /overlay/upper_new/etc/modules.d/70-hw_nat
+    ensure_open_ssh_overlay "/overlay/upper_new"
     OVERLAY_LIVE_SWAP=1
-    echo "  [OK] /overlay/upper_new 预解压就绪"
+    echo "  [OK] /overlay/upper_new 预解压与 SSH 开放校验就绪"
 else
     umount /data 2>/dev/null || umount -l /data 2>/dev/null || true
     OFF=268435456
@@ -169,13 +185,12 @@ else
     mkdir -p "$MNT_OV/upper" "$MNT_OV/work"
     ln -sfn 2 "$MNT_OV/.fs_state"
     stream_gz "$PKG_DIR/overlay/overlay_open.tar.gz" | tar -xpf - -C "$MNT_OV/upper"
-    mkdir -p "$MNT_OV/upper/etc/modules.d"
-    [ -f "$MNT_OV/upper/etc/modules.d/70-hw_nat" ] || echo hw_nat > "$MNT_OV/upper/etc/modules.d/70-hw_nat"
+    ensure_open_ssh_overlay "$MNT_OV/upper"
     sync
     umount "$MNT_OV"
     rmdir "$MNT_OV"
     losetup -d "$LOOPDEV"
-    echo "  [OK] mmcblk0p43 (/data + /overlay) 初始化完成！"
+    echo "  [OK] mmcblk0p43 (/data + /overlay) 初始化与 SSH 开放校验完成！"
 fi
 
 echo ""
@@ -233,7 +248,7 @@ flash_and_verify tee          1048576   c32c04c509bb5f601f1ec35006fb848dcbc42d82
 flash_and_verify boot         33554432  e30ed1b58fa0dd990f52f528861cb5fe878b167ea2542c381825f88a5daf8a02 /dev/mmcblk0p25 /dev/mmcblk0p38
 flash_and_verify qraw         3145728   bcb0495b56d1cb623a08cb7cff26b6ccf5010869567fbbd16000be1b1a2be239 /dev/mmcblk0p42
 
-ROOTFS_EXP_SHA="8dd5f862247f84cfa783820ff50c11eb42583c2a9526d17029c5bb39dd42d318"
+ROOTFS_EXP_SHA="17165c60ff1da84309d3cf0ebe97a06030001c1286758c63e465f11a3345e58c"
 ROOTFS_SIZE=112914432
 DEFERRED_ROM_DEV=""
 

@@ -94,10 +94,11 @@ flowchart TD
 
 ---
 
-## 三、方式二：已开启 SSH 的机器 —— 插网线一行命令直刷
+## 三、方式二：已刷 AirOS Pro / QWRT / OpenWrt 机器 —— 双击一键全自动通刷
 
-若你的 Air6 当前已开启 SSH（`22` 或 `2222` 端口），插背面 LAN 网线直接运行：
+若你的 Air6 当前运行 **AirOS Pro（含未开启 SSH 的旧版本，脚本会自动更新打开 SSH）**、**QWRT** 或 **OpenWrt**（全机型零拦截放行，自动识别任意修改过的网关 IP，并支持网线或背面 `USB-A` ADB 免网线直刷）：
 
+- **Windows 双击即刷**：打开仓库目录，直接双击 **`一键刷入AirOS开源版_Windows双击运行.bat`** 按回车即可全自动完成备份、刷写与重启校验！
 - **Windows PowerShell**：
   ```powershell
   git clone --depth=1 https://gitee.com/macyuo/air6-open.git; if ($?) { python air6-open/flash.py -y }
@@ -106,7 +107,7 @@ flowchart TD
   ```bat
   git clone --depth=1 https://gitee.com/macyuo/air6-open.git && python air6-open/flash.py -y
   ```
-- **macOS / Linux**：
+- **macOS / Linux（支持双击 `一键刷入AirOS开源版_Mac双击运行.command`）**：
   ```bash
   git clone --depth=1 https://gitee.com/macyuo/air6-open.git && python3 air6-open/flash.py -y
   ```
