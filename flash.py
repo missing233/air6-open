@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """
-SoftBank Air6 — 原版 OpenWrt 23.05.5 满血版 v1.0.0 (2CC~4CC CA) 跨平台电脑端一键刷机程序
-作者 ID: macyoe | 永久免费共享，严禁任何形式倒卖改名收费！
+SoftBank Air6 — AirOS 满血开源版本 v1.0.1 (2CC~4CC CA) 跨平台电脑端一键全自动刷机程序
+作者 ID: macyoe | 官方交流 QQ 群: 1137666723
 
-支持环境: macOS / Windows / Linux (Python 3 标准库即可运行，零外部依赖，免联网鉴权永久免费)
+特性:
+  - 全部机型无差别放行（移除旧版保护机拦截逻辑，支持 AirOS Pro / QWRT / OpenWrt / 过渡系统一键通刷）
+  - 自动发现任意自定义网段网关 IP + 支持 USB ADB 免网线直刷（彻底规避光猫 192.168.1.100 冲突）
+  - 自动配置会话 SSH 密钥（彻底解决 Windows 自带 OpenSSH 无密钥时 BatchMode 无法连接的问题）
+  - 若检测到未开启 SSH 的旧版 AirOS Pro，支持通过本地 HTTP 升级接口自动更新开启 SSH 后无缝直刷
+  - 刷前自动备份本机唯一 IMEI / 5G 射频校准 / MAC 至电脑 device_backups/ 目录
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import getpass
 import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -18,11 +26,23 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent
-CANDIDATE_IPS = ["192.168.11.1", "192.168.1.1", "192.168.3.1", "192.168.1.100"]
+DEFAULT_CANDIDATE_IPS = [
+    "192.168.11.1",
+    "192.168.1.100",
+    "192.168.3.1",
+    "192.168.1.1",
+    "192.168.2.1",
+    "192.168.6.1",
+    "192.168.8.1",
+    "192.168.10.1",
+    "192.168.31.1",
+    "192.168.50.1",
+]
 CANDIDATE_PORTS = [22, 2222]
 
 STAGE1_IMAGES = [
@@ -38,9 +58,9 @@ STAGE1_IMAGES = [
 
 def print_banner() -> None:
     print("====================================================================")
-    print(" SoftBank Air6 — 原版 OpenWrt 23.05.5 (20261109) 满血解锁版 (2CC~4CC 载波聚合)")
+    print(" SoftBank Air6 — 原版 OpenWrt 23.05.5 (20261109) 满血解锁版 v1.0.1 (2CC~4CC 载波聚合)")
     print(" 作者 ID: macyoe  |  官方交流 QQ 群: 1137666723")
-    print(" 无任何加密锁 · SSH(:22)/Web终端(:7681)/LuCI/ADB 全端口默认开放")
+    print(" 全机型放行无拦截 · SSH(:22)/Web终端(:7681)/LuCI/ADB 全端口默认开放")
     print(" [声明] 本固件永久免费开源共享，严禁任何形式倒卖改名收费！")
     print("====================================================================")
 
@@ -75,18 +95,17 @@ def verify_local_repo_checksums() -> None:
         if not fp.exists():
             raise FileNotFoundError(f"仓库文件缺失: {fp}")
         got_sha = sha256_file(fp)
-        if got_sha != exp_sha and rel.endswith((".sh", ".py")):
-            # Auto-heal Windows Git core.autocrlf (\r\n -> \n) on Linux shell/Python scripts
+        if got_sha != exp_sha and rel.endswith((".sh", ".py", ".xml", ".xsd")):
             raw_lf = fp.read_bytes().replace(b"\r\n", b"\n")
             if hashlib.sha256(raw_lf).hexdigest().lower() == exp_sha:
                 fp.write_bytes(raw_lf)
                 got_sha = exp_sha
         if got_sha != exp_sha:
-            raise RuntimeError(f"镜像文件完整性校验未通过: {rel}（可能下载中断损坏，请重新 git pull 拉取完整文件）")
+            raise RuntimeError(f"镜像文件完整性校验未通过: {rel}（可能下载中断损坏，请重新拉取完整仓库）")
     print(f"[OK] 本地全部 {len(lines)} 个镜像与组件 SHA-256 校验通过！")
 
 
-def tcp_open(host: str, port: int, timeout: float = 1.2) -> bool:
+def tcp_open(host: str, port: int, timeout: float = 1.0) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -100,63 +119,321 @@ def clear_known_host(ip: str, port: int) -> None:
         subprocess.run(["ssh-keygen", "-R", t], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-def ssh_base_args(ip: str, port: int) -> list[str]:
+def get_session_ssh_key() -> tuple[Path, str]:
+    base = Path.home()
+    if os.name == "nt" and " " in str(base):
+        base = Path(os.environ.get("SystemDrive", "C:") + "\\")
+    key_dir = base / ".air6-tools"
+    key_dir.mkdir(parents=True, exist_ok=True)
+    priv = key_dir / "air6_flash_ed25519"
+    pub = key_dir / "air6_flash_ed25519.pub"
+    if not priv.exists() or not pub.exists():
+        for f in (priv, pub):
+            if f.exists():
+                f.unlink()
+        subprocess.run(
+            ["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(priv)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    if os.name != "nt" and priv.exists():
+        priv.chmod(0o600)
+    pub_line = pub.read_text(encoding="utf-8").strip() if pub.exists() else ""
+    return priv, pub_line
+
+
+def ssh_base_args(ip: str, port: int, key_path: Path | None = None, batch: bool = True) -> list[str]:
     null_known = "NUL" if os.name == "nt" else "/dev/null"
-    return [
+    cmd = [
         "ssh",
+        "-T",
         "-p", str(port),
         "-o", "StrictHostKeyChecking=no",
         "-o", f"UserKnownHostsFile={null_known}",
         "-o", "ConnectTimeout=8",
-        f"root@{ip}",
+        "-o", "ServerAliveInterval=10",
     ]
+    if key_path and key_path.exists():
+        cmd += ["-i", str(key_path)]
+    if batch:
+        cmd += ["-o", "BatchMode=yes"]
+    cmd.append(f"root@{ip}")
+    return cmd
 
 
-def probe_target_air6(ip: str, port: int) -> tuple[bool, bool]:
-    if not tcp_open(ip, port, timeout=1.2):
-        return False, False
+def collect_candidate_ips(explicit_ip: str | None) -> list[str]:
+    if explicit_ip:
+        return [explicit_ip]
+    found: list[str] = []
+
+    def add_ip(ip_s: str) -> None:
+        ip_s = ip_s.strip()
+        if not re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", ip_s):
+            return
+        if ip_s.startswith(("127.", "0.", "224.", "239.", "255.", "169.254.")):
+            return
+        if ip_s not in found:
+            found.append(ip_s)
+
+    try:
+        if os.name == "nt":
+            out = subprocess.check_output(["route", "print", "-4"], text=True, errors="ignore", timeout=4)
+            for m in re.finditer(r"0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)", out):
+                add_ip(m.group(1))
+            ipcfg = subprocess.check_output(["ipconfig"], text=True, errors="ignore", timeout=4)
+            for m in re.finditer(r"(?:Gateway|网关)[ .:]+(\d+\.\d+\.\d+\.\d+)", ipcfg, re.IGNORECASE):
+                add_ip(m.group(1))
+        elif sys.platform == "darwin":
+            out = subprocess.check_output(["netstat", "-rn", "-f", "inet"], text=True, errors="ignore", timeout=4)
+            for ln in out.splitlines():
+                parts = ln.split()
+                if len(parts) >= 2 and parts[0] in ("default", "0.0.0.0"):
+                    add_ip(parts[1])
+        else:
+            out = subprocess.check_output(["ip", "-4", "route"], text=True, errors="ignore", timeout=4)
+            for m in re.finditer(r"default via (\d+\.\d+\.\d+\.\d+)", out):
+                add_ip(m.group(1))
+    except Exception:
+        pass
+
+    for ip in DEFAULT_CANDIDATE_IPS:
+        add_ip(ip)
+    return found
+
+
+def find_adb_binary() -> str | None:
+    hit = shutil.which("adb")
+    if hit:
+        return hit
+    candidates = [
+        Path.home() / "Library/Android/sdk/platform-tools/adb",
+        Path("/opt/homebrew/bin/adb"),
+        Path("/usr/local/bin/adb"),
+    ]
+    if os.name == "nt":
+        local_app = Path(os.environ.get("LOCALAPPDATA", "C:\\"))
+        candidates.extend([
+            local_app / "Android/Sdk/platform-tools/adb.exe",
+            REPO_DIR / "tools/adb/adb.exe",
+        ])
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    return None
+
+
+def probe_air6_adb(key_path: Path, pub_line: str) -> tuple[str, int] | None:
+    adb_bin = find_adb_binary()
+    if not adb_bin:
+        return None
+    try:
+        res = subprocess.run([adb_bin, "devices"], capture_output=True, text=True, timeout=4, check=False)
+    except Exception:
+        return None
+    serials = []
+    for ln in res.stdout.splitlines()[1:]:
+        parts = ln.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            serials.append(parts[0])
+    for ser in serials:
+        prep_cmd = (
+            "grep -qx 'PARTNAME=qraw' /sys/class/block/mmcblk0p42/uevent 2>/dev/null && "
+            "{ /etc/init.d/switch_otg_daemon stop >/dev/null 2>&1 || true; killall switch_otg_daemon >/dev/null 2>&1 || true; } && "
+            "{ passwd -u root >/dev/null 2>&1 || true; } && "
+            "{ pidof dropbear >/dev/null 2>&1 || /etc/init.d/dropbear start >/dev/null 2>&1 || /usr/sbin/dropbear -p 22 >/dev/null 2>&1 || true; } && "
+            "echo AIR6_ADB_OK"
+        )
+        chk = subprocess.run([adb_bin, "-s", ser, "shell", prep_cmd], capture_output=True, text=True, timeout=6, check=False)
+        if chk.returncode != 0 or "AIR6_ADB_OK" not in chk.stdout:
+            continue
+        if pub_line:
+            subprocess.run(
+                [
+                    adb_bin, "-s", ser, "shell",
+                    f"mkdir -p /etc/dropbear && chmod 700 /etc/dropbear && "
+                    f"grep -qxF '{pub_line}' /etc/dropbear/authorized_keys 2>/dev/null || printf '%s\\n' '{pub_line}' >> /etc/dropbear/authorized_keys && "
+                    f"chmod 600 /etc/dropbear/authorized_keys",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        subprocess.run([adb_bin, "-s", ser, "forward", "tcp:2223", "tcp:22"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        clear_known_host("127.0.0.1", 2223)
+        if verify_air6_ssh_key("127.0.0.1", 2223, key_path):
+            print(f"[USB ADB] 已通过 USB 数据线直连 Air6 ({ser}) 并建立高速刷写通道！")
+            return "127.0.0.1", 2223
+    return None
+
+
+def verify_air6_ssh_key(ip: str, port: int, key_path: Path) -> bool:
+    if not tcp_open(ip, port, timeout=1.0):
+        return False
+    res = subprocess.run(
+        ssh_base_args(ip, port, key_path=key_path, batch=True)
+        + ["grep -qx 'PARTNAME=qraw' /sys/class/block/mmcblk0p42/uevent 2>/dev/null && echo AIR6_OK"],
+        capture_output=True,
+        text=True,
+        timeout=8,
+        check=False,
+    )
+    return res.returncode == 0 and "AIR6_OK" in res.stdout
+
+
+def register_key_interactive(ip: str, port: int, key_path: Path, pub_line: str) -> bool:
+    """
+    Runs a single non-BatchMode SSH session so OpenWrt dropbear's empty-password root login
+    (or user-entered root password if configured) works natively on Windows/macOS/Linux,
+    verifies PARTNAME=qraw, and installs the session public key for subsequent BatchMode streams.
+    """
+    if not tcp_open(ip, port, timeout=1.0):
+        return False
     clear_known_host(ip, port)
-    cmd = ssh_base_args(ip, port) + [
-        "-o", "BatchMode=yes",
-        "grep -qx 'PARTNAME=qraw' /sys/class/block/mmcblk0p42/uevent 2>/dev/null && "
-        "{ [ -f /var/run/.air6_owner_ok ] && echo PROTECTED_OWNER || echo AIR6_TARGET; }",
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        return False, False
-    if "PROTECTED_OWNER" in res.stdout:
-        return True, True
-    if "AIR6_TARGET" in res.stdout:
-        return True, False
-    return False, False
+    if verify_air6_ssh_key(ip, port, key_path):
+        return True
+
+    remote_setup = (
+        "grep -qx 'PARTNAME=qraw' /sys/class/block/mmcblk0p42/uevent 2>/dev/null || exit 42; "
+        "passwd -u root >/dev/null 2>&1 || true; "
+        "mkdir -p /etc/dropbear && chmod 700 /etc/dropbear; "
+        f"grep -qxF '{pub_line}' /etc/dropbear/authorized_keys 2>/dev/null || printf '%s\\n' '{pub_line}' >> /etc/dropbear/authorized_keys; "
+        "chmod 600 /etc/dropbear/authorized_keys; "
+        "echo AIR6_KEY_READY"
+    )
+    print(f"-> 正在连接 {ip}:{port} 校验 Air6 硬件（若您此前设置过路由器 SSH 密码，请按提示输入；默认免密会自动通过）...")
+    res = subprocess.run(
+        ssh_base_args(ip, port, key_path=key_path, batch=False) + [remote_setup],
+        check=False,
+    )
+    if res.returncode == 42:
+        print(f"  [跳过] {ip}:{port} 不是 SoftBank Air6 设备（可能是家里光猫或其它终端）。")
+        return False
+    return verify_air6_ssh_key(ip, port, key_path)
 
 
-def discover_air6(explicit_ip: str | None, explicit_port: int | None, wait_sec: int = 0) -> tuple[str, int]:
-    ips = [explicit_ip] if explicit_ip else CANDIDATE_IPS
+def is_airos_http_node(ip: str) -> dict | None:
+    if not tcp_open(ip, 80, timeout=1.0):
+        return None
+    try:
+        req = urllib.request.Request(f"http://{ip}/cgi-bin/air6-api?action=ota_status", method="GET")
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", "ignore"))
+            if isinstance(data, dict) and ("current" in data or "ok" in data):
+                return data
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return {"ok": False, "authRequired": True}
+    except Exception:
+        pass
+    return None
+
+
+def try_upgrade_older_airos_http(ip: str) -> bool:
+    pkg_p = REPO_DIR / "tools" / "airos_pro_ssh_update.air6"
+    if not pkg_p.exists():
+        return False
+    info = is_airos_http_node(ip)
+    if info is None:
+        return False
+
+    print(f"\n[自动开启 SSH] 检测到 {ip} 运行旧版未开放 SSH 的 AirOS Pro，正在通过本地固件升级接口自动开启 SSH (:22) ...")
+    pkg_bytes = pkg_p.read_bytes()
+    headers = {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(len(pkg_bytes)),
+        "X-Filename": pkg_p.name,
+    }
+
+    for attempt in range(3):
+        req = urllib.request.Request(
+            f"http://{ip}/cgi-bin/air6-ota-upload",
+            data=pkg_bytes,
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                body = json.loads(resp.read().decode("utf-8", "ignore"))
+                if body.get("ok"):
+                    print("  [OK] 旧版固件已自动更新并打开免密 SSH (:22)，等待端口就绪 ...")
+                    for _ in range(12):
+                        if tcp_open(ip, 22, timeout=1.0):
+                            return True
+                        time.sleep(1)
+                    return tcp_open(ip, 22, timeout=1.5)
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                pwd = getpass.getpass(f"  [需要验证] 该路由器设置了网页后台管理密码，请输入 {ip} 的后台密码: ").strip()
+                if not pwd:
+                    continue
+                login_body = json.dumps({"password": pwd}).encode("utf-8")
+                lreq = urllib.request.Request(
+                    f"http://{ip}/cgi-bin/air6-api?action=auth_login",
+                    data=login_body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(lreq, timeout=6) as lresp:
+                        ldata = json.loads(lresp.read().decode("utf-8", "ignore"))
+                        tok = ldata.get("sessionToken", "")
+                        if tok:
+                            headers["X-Air6-Session"] = tok
+                            continue
+                except Exception:
+                    print("  [提示] 网页后台密码不正确，请重试。")
+                    continue
+            break
+        except Exception:
+            break
+    return False
+
+
+def discover_air6(
+    explicit_ip: str | None,
+    explicit_port: int | None,
+    key_path: Path,
+    pub_line: str,
+    wait_sec: int = 0,
+) -> tuple[str, int]:
     ports = [explicit_port] if explicit_port else CANDIDATE_PORTS
     deadline = time.time() + max(0, wait_sec)
-    saw_protected = None
 
     while True:
+        if not explicit_ip:
+            adb_hit = probe_air6_adb(key_path, pub_line)
+            if adb_hit is not None:
+                return adb_hit
+
+        ips = collect_candidate_ips(explicit_ip)
+        ssh_targets = [(ip, p) for ip in ips for p in ports]
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            open_flags = list(pool.map(lambda t: tcp_open(t[0], t[1], 0.9), ssh_targets))
+
+        for (ip, port), is_open in zip(ssh_targets, open_flags):
+            if is_open and register_key_interactive(ip, port, key_path, pub_line):
+                return ip, port
+
+        # Check if any candidate IP is an older sealed AirOS Pro with HTTP :80 open but SSH :22 closed
         for ip in ips:
-            for port in ports:
-                ok, is_protected = probe_target_air6(ip, port)
-                if ok:
-                    if is_protected:
-                        saw_protected = f"{ip}:{port}"
-                        continue
-                    return ip, port
+            if not tcp_open(ip, 22, timeout=0.5) and try_upgrade_older_airos_http(ip):
+                if register_key_interactive(ip, 22, key_path, pub_line):
+                    return ip, 22
+
         if time.time() >= deadline:
             break
         time.sleep(3)
 
-    if saw_protected:
-        raise RuntimeError(f"检测到本地保护机 ({saw_protected})，已自动拦截防误刷！请换上待刷的新 Air6 机器。")
-    checked = ", ".join(f"{i}:{p}" for i in ips for p in ports)
+    checked = ", ".join(collect_candidate_ips(explicit_ip)[:6])
     raise RuntimeError(
-        f"未检测到已开启过渡 SSH 的待刷 Air6 ({checked})。\n"
-        "  - 请确认电脑已通过网线连接路由器 LAN 口；\n"
-        "  - 若该机器是未解锁软银原厂固件，请加上 --brom 参数运行。"
+        f"未检测到待刷的 SoftBank Air6 (已扫描网关及常用地址: {checked} 以及 USB ADB)。\n"
+        "  排查建议:\n"
+        "  1. 请先【断开电脑 Wi-Fi】（防止家里光猫 192.168.1.100 冲突），用网线连接路由器背面黄色 LAN 口；\n"
+        "  2. 或用 USB-A 双公头数据线连接机身背面 USB-A 口；\n"
+        "  3. 若该机器是【日版软银原厂未改机】，请使用 SP Flash Tool V6 线刷包一步刷入（运行 python unpack_sp_flash.py 生成）。"
     )
 
 
@@ -210,7 +487,6 @@ def run_brom_stage1(mtkclient_dir: Path | None) -> None:
         if not cloned:
             raise RuntimeError("拉取 mtkclient 失败，请检查网络或使用 --mtkclient-dir 指定本地 mtkclient 目录")
 
-    # Ensure minimal Python USB dependencies for mtkclient in --brom mode
     try:
         import usb.core  # noqa: F401
         import serial  # noqa: F401
@@ -256,21 +532,21 @@ def run_brom_stage1(mtkclient_dir: Path | None) -> None:
     print("\n[Stage-1 完成] 请拔掉 USB-A 线并将网线插入路由器 LAN 口，正在等待 SSH 上线 ...")
 
 
-def verify_post_reboot(wait_sec: int = 110) -> None:
-    print(f"\n[刷后验收] 正在等待路由器重启进入原版 OpenWrt 23.05.5 (约 60~{wait_sec} 秒) ...")
+def verify_post_reboot(wait_sec: int = 120) -> None:
+    print(f"\n[刷后验收] 正在等待路由器重启进入原版 OpenWrt 23.05.5 并校验 SSH (:22) (约 60~{wait_sec} 秒) ...")
     time.sleep(25)
     deadline = time.time() + max(30, wait_sec - 25)
     for_ips = ["192.168.1.100", "192.168.3.1"]
 
     while time.time() < deadline:
         for ip in for_ips:
-            if tcp_open(ip, 80, timeout=1.5) and tcp_open(ip, 50051, timeout=1.5):
+            if tcp_open(ip, 80, timeout=1.5) and tcp_open(ip, 22, timeout=1.5):
                 open_ports = [p for p in [22, 80, 3300, 7681, 50051] if tcp_open(ip, p, timeout=0.8)]
                 print("\n====================================================================")
-                print(" [PASS] 原版 OpenWrt 23.05.5 (20261109) 满血解锁版刷入验收成功！")
+                print(" [PASS] 原版 OpenWrt 23.05.5 (20261109) 满血版刷入与 SSH 校验成功！")
                 print(f"  - 原版 OP 后台 : http://{ip}/cgi-bin/luci/ (用户名 root，密码留空)")
-                print(f"  - 原版 Modem 页: http://{ip}:50051/ (原生 24.9MB Modem 管理系统)")
-                print(f"  - SSH 终端登录 : ssh root@{ip} (端口 22 免密)")
+                print(f"  - 原版 Modem 页: http://{ip}:50051/")
+                print(f"  - SSH 终端登录 : ssh root@{ip} (端口 22 免密已确认开启)")
                 print(f"  - Web 网页终端 : http://{ip}:7681  |  局域网测速: http://{ip}:3300")
                 print(f"  - 已开放端口   : {open_ports}")
                 print("  - 默认 Wi-Fi 7 : AP_MTK_MLO / AP_MTK_2.4G (初始密码: 12345678)")
@@ -279,12 +555,12 @@ def verify_post_reboot(wait_sec: int = 110) -> None:
                 return
         time.sleep(4)
 
-    print("\n[完成] 刷写指令已执行完毕！请重插网线或连接 Wi-Fi (AP_MTK_MLO，密码 12345678) 访问 http://192.168.1.100/")
+    print("\n[完成] 刷写指令已执行完毕！请重插网线或连接 Wi-Fi (AP_MTK_MLO，密码 12345678) 访问 http://192.168.1.100/ (SSH :22 已默认开启)")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SoftBank Air6 — 原版 OpenWrt 23.05.5 满血版一键刷机工具 (作者 ID: macyoe)")
-    ap.add_argument("--ip", help="指定待刷 Air6 当前 IP")
+    ap = argparse.ArgumentParser(description="SoftBank Air6 — AirOS 满血开源版本一键刷机工具 (作者 ID: macyoe)")
+    ap.add_argument("--ip", help="指定待刷 Air6 当前 IP (默认自动扫描电脑网关、常用网段与 USB ADB)")
     ap.add_argument("--port", type=int, help="指定过渡 SSH 端口 (默认自动扫描 22/2222)")
     ap.add_argument("--brom", action="store_true", help="原厂未改机模式：先跑 USB BROM 引导再自动接力全量刷入")
     ap.add_argument("--mtkclient-dir", type=Path, help="可选指定本地 mtkclient 目录")
@@ -294,22 +570,24 @@ def main() -> None:
 
     print_banner()
     verify_local_repo_checksums()
+    key_path, pub_line = get_session_ssh_key()
 
     if args.brom:
         run_brom_stage1(args.mtkclient_dir)
-        target_ip, target_port = discover_air6(args.ip, args.port, wait_sec=130)
+        target_ip, target_port = discover_air6(args.ip, args.port, key_path, pub_line, wait_sec=140)
     else:
-        target_ip, target_port = discover_air6(args.ip, args.port, wait_sec=6)
+        target_ip, target_port = discover_air6(args.ip, args.port, key_path, pub_line, wait_sec=10)
 
     cid_res = subprocess.run(
-        ssh_base_args(target_ip, target_port) + ["tr -d '\\r\\n \\t' < /sys/block/mmcblk0/device/cid 2>/dev/null || echo air6"],
+        ssh_base_args(target_ip, target_port, key_path=key_path, batch=True)
+        + ["tr -d '\\r\\n \\t' < /sys/block/mmcblk0/device/cid 2>/dev/null || echo air6"],
         capture_output=True, text=True, check=False,
     )
     cid_short = (cid_res.stdout.strip() or "air6")[:8].lower()
     print(f"\n[发现设备] 待刷 Air6 已连接: root@{target_ip}:{target_port} (硬件标识: {cid_short})")
 
     if not args.yes:
-        ans = input("\n确认免费刷入 原版 OpenWrt 23.05.5 满血版 (作者 ID: macyoe)？请输入 YES 继续: ").strip()
+        ans = input("\n确认免费刷入 AirOS 满血开源版本 (作者 ID: macyoe)？请输入 YES 继续: ").strip()
         if ans != "YES":
             print("已取消。")
             return
@@ -322,31 +600,47 @@ def main() -> None:
     print(f"\n[1/3] 正在备份本机唯一 IMEI / 出厂射频校准 / MAC 至电脑 ({bkp_dir}) ...")
     bkp_sh = (REPO_DIR / "scripts" / "backup_device.sh").read_bytes()
     subprocess.run(
-        ssh_base_args(target_ip, target_port)
+        ssh_base_args(target_ip, target_port, key_path=key_path, batch=True)
         + [f"rm -rf {remote_bkp} && cat > /tmp/_bkp.sh && sh /tmp/_bkp.sh {remote_bkp}"],
         input=bkp_sh, check=True,
     )
     with subprocess.Popen(
-        ssh_base_args(target_ip, target_port) + [f"tar -cf - -C {remote_bkp} ."],
+        ssh_base_args(target_ip, target_port, key_path=key_path, batch=True) + [f"tar -cf - -C {remote_bkp} ."],
         stdout=subprocess.PIPE,
     ) as proc:
         with tarfile.open(fileobj=proc.stdout, mode="r|*") as tf:
             tf.extractall(path=bkp_dir)
         if proc.wait() != 0:
             raise RuntimeError("拉取本机 NVRAM 备份失败，已安全中止刷机！")
-    subprocess.run(ssh_base_args(target_ip, target_port) + [f"rm -rf {remote_bkp} /tmp/_bkp.sh"], check=True)
+    subprocess.run(
+        ssh_base_args(target_ip, target_port, key_path=key_path, batch=True) + [f"rm -rf {remote_bkp} /tmp/_bkp.sh"],
+        check=True,
+    )
     print(f"[OK] 本机唯一备份已安全保存: {bkp_dir}")
 
     print("\n[2/3] 正在流式传输双槽位满血固件至目标机内存盘 ...")
     remote_pkg = "/tmp/air6_open_pkg"
     with subprocess.Popen(
-        ssh_base_args(target_ip, target_port)
+        ssh_base_args(target_ip, target_port, key_path=key_path, batch=True)
         + [f"rm -rf {remote_pkg} && mkdir -p {remote_pkg} && tar -xf - -C {remote_pkg}"],
         stdin=subprocess.PIPE,
     ) as proc:
         assert proc.stdin is not None
         with tarfile.open(fileobj=proc.stdin, mode="w|") as tf:
-            for rel in ["checksums.sha256", "images", "nvdata_patch", "overlay", "scripts/flash_open_target.sh", "scripts/backup_device.sh"]:
+            # Build subset checksums.sha256 for the uploaded target bundle
+            full_cs = (REPO_DIR / "checksums.sha256").read_text(encoding="utf-8").splitlines()
+            sub_cs = [
+                ln for ln in full_cs
+                if any(p in ln for p in ("images/", "nvdata_patch/", "overlay/", "scripts/flash_open_target.sh", "scripts/backup_device.sh"))
+            ]
+            cs_bytes = ("\n".join(sub_cs) + "\n").encode("utf-8")
+            ti = tarfile.TarInfo(name="checksums.sha256")
+            ti.size = len(cs_bytes)
+            ti.mode = 0o644
+            ti.mtime = int(time.time())
+            import io
+            tf.addfile(ti, io.BytesIO(cs_bytes))
+            for rel in ["images", "nvdata_patch", "overlay", "scripts/flash_open_target.sh", "scripts/backup_device.sh"]:
                 tf.add(str(REPO_DIR / rel), arcname=rel)
         proc.stdin.close()
         if proc.wait() != 0:
@@ -355,7 +649,7 @@ def main() -> None:
     print("\n[3/3] 正在执行双槽位原子刷写（全量明文开源 · SSH 与全端口开放）...")
     flags = "--yes --skip-backup" + (" --no-reboot" if args.no_reboot else "")
     res = subprocess.run(
-        ssh_base_args(target_ip, target_port)
+        ssh_base_args(target_ip, target_port, key_path=key_path, batch=True)
         + [f"chmod +x {remote_pkg}/scripts/*.sh && sh {remote_pkg}/scripts/flash_open_target.sh {flags}"],
         check=False,
     )
