@@ -278,7 +278,8 @@ EOF_TEXCL
     rm -f "$tar_excl"
 }
 
-OV_LOOP_CUR="$(awk '$2 == "/overlay" && $3 == "ext4" && $1 ~ /^\/dev\/loop[0-9]+$/ {print $1; exit}' /proc/mounts)"
+OV_LOOP_CUR="$(awk '$2 == "/overlay" && $1 ~ /^\/dev\/loop[0-9]+$/ {print $1; exit}' /proc/mounts)"
+OV_FS_TYPE="$(awk '$2 == "/overlay" {print $3; exit}' /proc/mounts)"
 OV_LOOP_NAME="${OV_LOOP_CUR#/dev/}"
 OV_BACKING=""
 OV_OFFSET=""
@@ -296,7 +297,7 @@ P43_SECT="$(cat /sys/class/block/mmcblk0p43/size)"
 TAIL_SECT=$((P43_SECT - OFF / 512))
 WANT_OV_BLOCKS=$((TAIL_SECT * 512 / 4096))
 
-if [ "$OV_BACKING" = "/dev/mmcblk0p43" ] && [ "$OV_OFFSET" = "268435456" ] && \
+if [ "$OV_FS_TYPE" = "ext4" ] && [ "$OV_BACKING" = "/dev/mmcblk0p43" ] && [ "$OV_OFFSET" = "268435456" ] && \
    grep -q "^/dev/mmcblk0p43 /data ext4 " /proc/mounts && [ -d /overlay/upper ]; then
     install_data_files "/data"
     rm -rf /overlay/upper_new
@@ -327,8 +328,8 @@ else
     DEFER_P43_FORMAT=1
     if ! awk '$1 == "/dev/mmcblk0p43" && ($2 == "/" || $2 == "/overlay") {f=1} END {exit !f}' /proc/mounts && \
        [ "$OV_BACKING" != "/dev/mmcblk0p43" ]; then
-        if rom_exec usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" && \
-           rom_exec usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536; then
+        if rom_exec usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null && \
+           rom_exec usr/sbin/mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536 2>/dev/null; then
             rm -rf "$STAGE_DATA" "$STAGE_OV"
             DEFER_P43_FORMAT=0
             sync
@@ -449,6 +450,7 @@ ram_mke2fs() {
     "$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/mke2fs" "$@"
 }
 
+NEED_STAGE2_P43=0
 if [ "$OVERLAY_LIVE_SWAP" = "1" ]; then
     ram_bb rm -rf /overlay/upper_old
     ram_bb mv /overlay/upper /overlay/upper_old
@@ -460,38 +462,73 @@ elif [ "$DEFER_P43_FORMAT" = "1" ]; then
     echo "  -> 正在原子写入 /dev/mmcblk0p43 (/data + /overlay) ..."
     ram_bb umount /data 2>/dev/null || ram_bb umount -l /data 2>/dev/null || true
     ram_bb mount -o remount,ro /overlay 2>/dev/null || true
-    if ! ram_mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null; then
+    if ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null && \
+       ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536 2>/dev/null; then
+        ram_bb rm -rf "$STAGE_DATA" "$STAGE_OV"
+    else
         ram_bb umount /overlay 2>/dev/null || ram_bb umount -l /overlay 2>/dev/null || true
         [ -n "$OV_LOOP_CUR" ] && ram_bb losetup -d "$OV_LOOP_CUR" 2>/dev/null || true
-        ram_mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS"
-    fi
-    ram_mke2fs -t ext4 -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536
-    ram_bb rm -rf "$STAGE_DATA" "$STAGE_OV"
-fi
-
-if [ -n "$DEFERRED_ROM_DEV" ]; then
-    if ! ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null; then
-        if [ -x /sbin/upgraded ] && command -v ubus >/dev/null 2>&1; then
-            cp -Lf /sbin/upgraded "$RAMROOT/upgraded" 2>/dev/null || true
-            for ulib in /lib/libubox.so* /lib/libubus.so* /lib/libblobmsg_json.so* /usr/lib/libubox.so* /usr/lib/libubus.so*; do
-                [ -e "$ulib" ] && cp -Lf "$ulib" "$RAMROOT/$(basename "$ulib")" 2>/dev/null || true
-            done
-            cat > "$RAMROOT/stage2_dd.sh" <<EOF_S2
-#!/bin/sh
-"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" sleep 2
-"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" umount -l /rom /overlay 2>/dev/null || true
-"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null
-"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" rm -f "$RAW_ROOTFS_TMP"
-"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" sync
-"$RAMROOT/libc.so" --library-path "$RAMROOT" "$RAMROOT/busybox" reboot -f
-EOF_S2
-            chmod 755 "$RAMROOT/stage2_dd.sh"
-            echo "[SUCCESS] AirOS 满血开源版本 (作者 ID: macyoe) 正在通过 procd 卸载根分区完成最终切换！"
-            ubus call system sysupgrade "{\"prefix\":\"$RAMROOT\",\"path\":\"/tmp\",\"command\":\"$RAMROOT/libc.so --library-path $RAMROOT $RAMROOT/busybox sh $RAMROOT/stage2_dd.sh\"}" >/dev/null 2>&1 || true
-            ram_bb sleep 10
-            exit 0
+        if ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "$STAGE_OV" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null && \
+           ram_mke2fs -t ext4 -F -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "$STAGE_DATA" /dev/mmcblk0p43 65536 2>/dev/null; then
+            ram_bb rm -rf "$STAGE_DATA" "$STAGE_OV"
+        else
+            NEED_STAGE2_P43=1
         fi
     fi
+fi
+
+NEED_STAGE2_ROM=0
+if [ -n "$DEFERRED_ROM_DEV" ]; then
+    if ! ram_bb dd if="$RAW_ROOTFS_TMP" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null; then
+        NEED_STAGE2_ROM=1
+    fi
+fi
+
+if [ "$NEED_STAGE2_P43" = "1" ] || [ "$NEED_STAGE2_ROM" = "1" ]; then
+    if [ -x /sbin/upgraded ] && command -v ubus >/dev/null 2>&1; then
+        cp -Lf /sbin/upgraded "$RAMROOT/upgraded" 2>/dev/null || true
+        for ulib in /lib/libubox.so* /lib/libubus.so* /lib/libblobmsg_json.so* /usr/lib/libubox.so* /usr/lib/libubus.so*; do
+            [ -e "$ulib" ] && cp -Lf "$ulib" "$RAMROOT/$(basename "$ulib")" 2>/dev/null || true
+        done
+        ln -sfn . "$RAMROOT/sbin"
+        ln -sfn . "$RAMROOT/bin"
+        ln -sfn . "$RAMROOT/lib"
+        mkdir -p "$RAMROOT/usr"
+        ln -sfn .. "$RAMROOT/usr/lib"
+        ln -sfn .. "$RAMROOT/usr/sbin"
+        ln -sfn busybox "$RAMROOT/sh"
+        STAGE_DATA_REL="${STAGE_DATA#/tmp/}"
+        STAGE_OV_REL="${STAGE_OV#/tmp/}"
+        RAW_ROOTFS_REL="${RAW_ROOTFS_TMP#/tmp/}"
+        cat > "$RAMROOT/stage2_dd.sh" <<EOF_S2
+#!/bin/sh
+BB="/busybox"; MKE="/mke2fs"; TMPD="/tmp"
+[ -x "$RAMROOT/busybox" ] && BB="$RAMROOT/libc.so --library-path $RAMROOT $RAMROOT/busybox" && MKE="$RAMROOT/libc.so --library-path $RAMROOT $RAMROOT/mke2fs"
+\$BB sleep 2
+\$BB umount /overlay /rom /data 2>/dev/null || \$BB umount -l /overlay /rom /data 2>/dev/null || true
+for ldev in /dev/loop0 /dev/loop1 /dev/loop2 /dev/loop3; do
+    \$BB losetup -d "\$ldev" 2>/dev/null || true
+done
+if [ "$NEED_STAGE2_P43" = "1" ]; then
+    \$MKE -t ext4 -F -F -q -b 4096 -O ^orphan_file -E offset=268435456,nodiscard -L rootfs_data -d "\$TMPD/$STAGE_OV_REL" /dev/mmcblk0p43 "$WANT_OV_BLOCKS" 2>/dev/null
+    \$MKE -t ext4 -F -F -q -b 4096 -O ^orphan_file -E nodiscard -L user_data -d "\$TMPD/$STAGE_DATA_REL" /dev/mmcblk0p43 65536 2>/dev/null
+    \$BB rm -rf "\$TMPD/$STAGE_DATA_REL" "\$TMPD/$STAGE_OV_REL"
+fi
+if [ "$NEED_STAGE2_ROM" = "1" ]; then
+    \$BB dd if="\$TMPD/$RAW_ROOTFS_REL" of="$DEFERRED_ROM_DEV" bs=1048576 conv=fsync 2>/dev/null
+fi
+\$BB rm -f "\$TMPD/$RAW_ROOTFS_REL"
+\$BB sync
+\$BB reboot -f
+EOF_S2
+        chmod 755 "$RAMROOT/stage2_dd.sh"
+        echo "[SUCCESS] AirOS 满血开源版本 (作者 ID: macyoe) 正在通过 procd 卸载根分区完成最终切换！"
+        ubus call system sysupgrade "{\"prefix\":\"$RAMROOT\",\"path\":\"/tmp\",\"command\":\"/sh /stage2_dd.sh\"}" >/dev/null 2>&1 || true
+        ram_bb sleep 10
+        exit 0
+    fi
+    echo "[FATAL] 无法写入占用的根分区或 /dev/mmcblk0p43，且当前固件不支持 procd sysupgrade" >&2
+    exit 1
 fi
 ram_bb rm -f "$RAW_ROOTFS_TMP"
 
