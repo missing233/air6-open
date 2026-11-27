@@ -654,7 +654,9 @@ def run_brom_stage1(mtkclient_dir: Path | None) -> None:
 def heal_post_reboot_state(ip: str, key_path: Path | None = None) -> None:
     heal_cmd = (
         "rm -f /data/air6-nr/disabled /etc/air6-nr.disabled 2>/dev/null || true; "
-        "if [ -f /usr/lib/air6-nr/start.sh ]; then sed -i '/air6-ota-core/d' /usr/lib/air6-nr/start.sh 2>/dev/null || true; fi; "
+        "killall -9 mipc_wan_cli 2>/dev/null || true; "
+        "if [ -f /usr/lib/air6-nr/start.sh ]; then sed -i '/air6-ota-core/d' /usr/lib/air6-nr/start.sh 2>/dev/null || true; sed -i 's/kill \"\\$p\" 2>\\/dev\\/null/kill -9 \"\\$p\" 2>\\/dev\\/null; killall -9 mipc_wan_cli 2>\\/dev\\/null || true/g' /usr/lib/air6-nr/start.sh 2>/dev/null || true; fi; "
+        "if [ -f /usr/sbin/air6-netwatch ]; then sed -i 's/kill \"\\$p\" 2>\\/dev\\/null/kill -9 \"\\$p\" 2>\\/dev\\/null; killall -9 mipc_wan_cli 2>\\/dev\\/null || true/g' /usr/sbin/air6-netwatch 2>/dev/null || true; fi; "
         "if uci -q get network.lan_compat >/dev/null 2>&1; then "
         "if ! uci -q get firewall.@zone[0].network 2>/dev/null | tr ' ' '\\n' | grep -qx 'lan_compat'; then "
         "uci -q add_list firewall.@zone[0].network='lan_compat'; uci -q commit firewall; /etc/init.d/firewall reload >/dev/null 2>&1 || true; "
